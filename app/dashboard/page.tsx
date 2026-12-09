@@ -85,7 +85,7 @@ export default function Dashboard() {
       seePurchases ? supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeStock ? supabase.from("stock_movements").select("id,product_id,movement_type,quantity_delta,created_at,notes").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("invoices").select("id,invoice_number,total,status,issued_at,sales_order_id").order("issued_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
-      admin ? supabase.from("profiles").select("id,full_name,role,customer_id,is_active").order("created_at",{ascending:false}).limit(500) : Promise.resolve({data:[],error:null})
+      admin ? supabase.from("profiles").select("id,full_name,email,role,customer_id,is_active").order("created_at",{ascending:false}).limit(500) : Promise.resolve({data:[],error:null})
     ]);
     const failed = results.find(x => x.error);
     if (failed?.error) setError(failed.error.message);
