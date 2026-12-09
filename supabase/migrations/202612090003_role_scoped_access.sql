@@ -2,11 +2,11 @@
 create schema if not exists private;
 revoke all on schema private from public,anon;
 grant usage on schema private to authenticated;
-alter function private.current_app_role() set schema private;
+alter function public.current_app_role() set schema private;
 alter function public.has_any_role(public.app_role[]) set schema private;
 create or replace function private.current_customer_id()
 returns uuid language sql stable security definer set search_path = public
-as $ select customer_id from public.profiles where id = auth.uid() and is_active = true $;
+as $$ select customer_id from public.profiles where id = auth.uid() and is_active = true $$;
 revoke all on function private.current_customer_id() from public,anon;
 revoke all on function private.current_app_role() from public,anon;
 revoke all on function private.has_any_role(public.app_role[]) from public,anon;
