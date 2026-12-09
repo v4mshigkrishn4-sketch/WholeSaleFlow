@@ -44,6 +44,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<Action>(null);
+  const [actionSource, setActionSource] = useState<"quick_action" | "section_button">("section_button");
   const [mobileNav, setMobileNav] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -81,7 +82,25 @@ export default function Dashboard() {
   const filteredCustomers = useMemo(() => customers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [customers, query]);
   const filteredSuppliers = useMemo(() => suppliers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [suppliers, query]);
 
-  function openAction(next: Action) { setNotice(""); setError(""); setAction(next); }
+  async function recordActionUsage(next: Exclude<Action, null>, eventType: "opened" | "completed" | "failed", source: "quick_action" | "section_button", metadata: Record<string, unknown> = {}) {
+    if (!supabase) return;
+    const session = await supabase.auth.getSession();
+    const uid = session.data.session?.user.id;
+    if (!uid) return;
+    const labels: Record<Exclude<Action, null>, string> = {
+      product: "Add a product", customer: "Add a customer", supplier: "Add a supplier",
+      adjustment: "Adjust stock", sale: "Create sales order", purchase: "Record a purchase"
+    };
+    const { error } = await supabase.from("quick_action_usage").insert({
+      user_id: uid, action_key: next, action_label: labels[next], source, event_type: eventType, metadata
+    });
+    if (error) console.warn("Could not record quick action usage:", error.message);
+  }
+
+  function openAction(next: Action, source: "quick_action" | "section_button" = "section_button") {
+    setNotice(""); setError(""); setAction(next); setActionSource(source);
+    if (next) void recordActionUsage(next, "opened", source);
+  }
   async function submitAction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase || !action) return;
@@ -123,10 +142,11 @@ export default function Dashboard() {
         if (movement.error) throw new Error(movement.error.message);
       }
       if (result.error) throw new Error(result.error.message);
+      await recordActionUsage(action, "completed", actionSource);
       setAction(null);
       setNotice(action === "adjustment" ? "Stock movement recorded." : "Record created successfully.");
       await loadData();
-    } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong. Please try again."); }
+    } catch (e) { void recordActionUsage(action, "failed", actionSource, { reason: e instanceof Error ? e.message : "Unknown error" }); setError(e instanceof Error ? e.message : "Something went wrong. Please try again."); }
     finally { setBusy(false); }
   }
 
@@ -156,7 +176,7 @@ export default function Dashboard() {
           <div className="welcome-banner"><div><span className="banner-kicker">OPERATIONS SNAPSHOT</span><h2>Everything in motion.<br/><em>All in one place.</em></h2><p>Your wholesale workspace, updated with the latest business activity.</p></div><div className="banner-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="banner-cube"><Boxes size={52}/></div><span className="art-chip chip-one">STOCK <b>{products.length}</b></span><span className="art-chip chip-two">ORDERS <b>{sales.length+purchases.length}</b></span></div></div>
           <div className="metric-grid"><Metric label="Products in catalogue" value={loading?"—":products.length.toString()} icon={<Package size={18}/>} note="Active product records"/><Metric label="Low stock alerts" value={loading?"—":lowStock.length.toString()} icon={<AlertTriangle size={18}/>} note="Needs replenishment" warn={lowStock.length>0}/><Metric label="Sales orders" value={loading?"—":sales.length.toString()} icon={<ShoppingCart size={18}/>} note="Orders recorded"/><Metric label="Sales value" value={loading?"—":money(revenue)} icon={<CircleDollarSign size={18}/>} note="Excluding cancelled orders"/></div>
           <div className="overview-columns"><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">CATALOGUE</span><h3>Stock watchlist</h3></div><button className="text-action" onClick={()=>setTab("Inventory")}>View inventory <ArrowUpRight size={14}/></button></div><DataTable headers={["Product","SKU","On hand","Reorder at","Status"]} empty={loading?"Loading products…":"No products in catalogue yet."}>{lowStock.slice(0,6).map(p=><tr key={p.id}><td><b>{p.name}</b></td><td className="muted-cell">{p.sku}</td><td>{p.quantity_on_hand}</td><td>{p.reorder_level}</td><td><span className="wf-tag warning">Low stock</span></td></tr>)}</DataTable>{!lowStock.length&&!loading&&<div className="empty-hint"><Check size={16}/> All products are above their reorder levels.</div>}</section>
-          <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">SHORTCUTS</span><h3>Quick actions</h3></div><Command size={17} className="muted-icon"/></div><div className="action-list"><QuickAction icon={<Package/>} title="Add a product" desc="Expand your catalogue" onClick={()=>openAction("product")}/><QuickAction icon={<ShoppingCart/>} title="Create sales order" desc="Record a customer order" onClick={()=>openAction("sale")}/><QuickAction icon={<ArrowDownToLine/>} title="Record a purchase" desc="Restock from a supplier" onClick={()=>openAction("purchase")}/><QuickAction icon={<Users/>} title="Add a customer" desc="Build your customer list" onClick={()=>openAction("customer")}/></div></section></div>
+          <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">SHORTCUTS</span><h3>Quick actions</h3></div><Command size={17} className="muted-icon"/></div><div className="action-list"><QuickAction icon={<Package/>} title="Add a product" desc="Expand your catalogue" onClick={()=>openAction("product","quick_action")}/><QuickAction icon={<ShoppingCart/>} title="Create sales order" desc="Record a customer order" onClick={()=>openAction("sale","quick_action")}/><QuickAction icon={<ArrowDownToLine/>} title="Record a purchase" desc="Restock from a supplier" onClick={()=>openAction("purchase","quick_action")}/><QuickAction icon={<Users/>} title="Add a customer" desc="Build your customer list" onClick={()=>openAction("customer","quick_action")}/></div></section></div>
           <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">LATEST ACTIVITY</span><h3>Recent stock movements</h3></div><button className="text-action" onClick={()=>setTab("Inventory")}>All movements <ArrowUpRight size={14}/></button></div><MovementTable movements={movements.slice(0,5)} loading={loading}/></section>
         </div>}
         {tab==="Products" && <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">PRODUCT MANAGEMENT</span><h3>Product catalogue</h3><p>Search, review and add items to your wholesale catalogue.</p></div><span className="count-chip">{filteredProducts.length} items</span></div><DataTable headers={["Product","SKU","Unit price","Cost price","On hand","Status"]} empty={loading?"Loading products…":"No products found. Add your first product."}>{filteredProducts.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td className="muted-cell">{p.sku}</td><td>{money(p.unit_price)}</td><td>{money(p.cost_price)}</td><td>{p.quantity_on_hand}</td><td><span className={p.quantity_on_hand<=p.reorder_level?"wf-tag warning":"wf-tag good"}>{p.quantity_on_hand<=p.reorder_level?"Low stock":"In stock"}</span></td></tr>)}</DataTable></section>}
