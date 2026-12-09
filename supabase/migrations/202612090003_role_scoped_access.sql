@@ -16,15 +16,17 @@ grant execute on function private.has_any_role(public.app_role[]) to authenticat
 
 create or replace function public.prevent_profile_role_escalation()
 returns trigger language plpgsql security definer set search_path = public, private
-as $ 
+as $$
 begin
   if new.role is distinct from old.role
      and private.current_app_role() <> 'administrator' then
     raise exception 'Only an administrator can change a user role';
   end if;
   return new;
-end $;
-
+end $$;
+drop trigger if exists profiles_role_guard on public.profiles;
+create trigger profiles_role_guard before update of role on public.profiles
+for each row execute function public.prevent_profile_role_escalation();
 do $$ declare p record; begin
   for p in select schemaname,tablename,policyname from pg_policies where schemaname='public'
     and tablename = any(array['profiles','categories','suppliers','customers','products','stock_movements','purchase_orders','purchase_order_items','sales_orders','sales_order_items','invoices','payments','audit_logs','quick_action_usage'])
