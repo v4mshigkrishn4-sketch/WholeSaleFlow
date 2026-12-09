@@ -5,10 +5,10 @@ do $$ begin
   create type public.app_role as enum ('administrator','manager','inventory_staff','sales_staff');
 exception when duplicate_object then null; end $$;
 do $$ begin
-  create type public.order_status as enum ('draft','submitted','confirmed','processing','partially_fulfilled','fulfilled','cancelled');
+  create type public.wf_order_status as enum ('draft','submitted','confirmed','processing','partially_fulfilled','fulfilled','cancelled');
 exception when duplicate_object then null; end $$;
 do $$ begin
-  create type public.payment_status as enum ('pending','partial','paid','refunded','failed');
+  create type public.wf_payment_status as enum ('pending','partial','paid','refunded','failed');
 exception when duplicate_object then null; end $$;
 
 create table if not exists public.profiles (
@@ -80,7 +80,7 @@ create table if not exists public.purchase_orders (
   id uuid primary key default gen_random_uuid(),
   supplier_id uuid not null references public.suppliers(id) on delete restrict,
   order_number text not null unique,
-  status public.order_status not null default 'draft',
+  status public.wf_order_status not null default 'draft',
   order_date date not null default current_date,
   expected_date date,
   subtotal numeric(14,2) not null default 0,
@@ -103,14 +103,14 @@ create table if not exists public.sales_orders (
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.customers(id) on delete restrict,
   order_number text not null unique,
-  status public.order_status not null default 'draft',
+  status public.wf_order_status not null default 'draft',
   order_date date not null default current_date,
   due_date date,
   subtotal numeric(14,2) not null default 0,
   tax_total numeric(14,2) not null default 0,
   discount_total numeric(14,2) not null default 0,
   total numeric(14,2) not null default 0,
-  payment_status public.payment_status not null default 'pending',
+  payment_status public.wf_payment_status not null default 'pending',
   notes text,
   created_by uuid references public.profiles(id) on delete set null,
   created_at timestamptz not null default now(),
@@ -131,7 +131,7 @@ create table if not exists public.invoices (
   issued_at date not null default current_date,
   due_at date,
   total numeric(14,2) not null check (total >= 0),
-  status public.payment_status not null default 'pending',
+  status public.wf_payment_status not null default 'pending',
   created_at timestamptz not null default now()
 );
 create table if not exists public.payments (
@@ -159,7 +159,7 @@ as $$ select role from public.profiles where id = auth.uid() and is_active = tru
 
 create or replace function public.has_any_role(roles public.app_role[])
 returns boolean language sql stable security definer set search_path = public
-as $$ select exists (select 1 from public.profiles where id = auth.uid() and is_active = true and role = any(roles)) $$;
+as $ select auth.uid() is not null and exists (select 1 from public.profiles where id = auth.uid() and is_active = true and role = any(roles)) $;
 
 create or replace function public.set_updated_at()
 returns trigger language plpgsql set search_path = public
