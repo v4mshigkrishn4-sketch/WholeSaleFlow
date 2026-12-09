@@ -78,23 +78,23 @@ export default function Dashboard() {
     const seePurchases = admin || manager || inventory;
     const seeStock = admin || manager || inventory;
     const results = await Promise.all([
-      supabase.from("products").select(salesRole || customerRole ? "id,name,sku,quantity_on_hand,reorder_level,unit_price,category_id" : "id,name,sku,quantity_on_hand,reorder_level,unit_price,cost_price,category_id").order("name").limit(500),
+      supabase.from(customerRole ? "product_catalogue" : salesRole ? "product_sales" : "product_operations").select("*").order("name").limit(500),
       seeCustomers ? supabase.from("customers").select("id,name,email,phone").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seePurchases ? supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
-      seeStock ? supabase.from("stock_movements").select("id,movement_type,quantity_delta,created_at,notes,products(name,sku)").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
+      seeStock ? supabase.from("stock_movements").select("id,product_id,movement_type,quantity_delta,created_at,notes").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("invoices").select("id,invoice_number,total,status,issued_at,sales_order_id").order("issued_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       admin ? supabase.from("profiles").select("id,full_name,role,customer_id,is_active").order("created_at",{ascending:false}).limit(500) : Promise.resolve({data:[],error:null})
     ]);
     const failed = results.find(x => x.error);
     if (failed?.error) setError(failed.error.message);
-    setProducts((results[0].data || []) as Product[]);
+    setProducts(((results[0].data || []) as any[]).map(p => ({...p, quantity_on_hand:Number(p.quantity_on_hand ?? 0), reorder_level:Number(p.reorder_level ?? 0)})) as Product[]);
     setCustomers((results[1].data || []) as Party[]);
     setSuppliers((results[2].data || []) as Party[]);
     setSales((results[3].data || []) as Order[]);
     setPurchases((results[4].data || []) as Order[]);
-    setMovements((results[5].data || []) as unknown as Movement[]);
+    setMovements(((results[5].data || []) as any[]).map(m => ({...m, products: (results[0].data || []).find((p:any) => p.id===m.product_id) ? {name:(results[0].data || []).find((p:any) => p.id===m.product_id).name,sku:(results[0].data || []).find((p:any) => p.id===m.product_id).sku} : null})) as Movement[]);
     setInvoices((results[6].data || []) as Invoice[]);
     setTeamProfiles((results[7].data || []) as Profile[]);
     setLoading(false);
