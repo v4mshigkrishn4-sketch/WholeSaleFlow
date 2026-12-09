@@ -225,18 +225,8 @@ export default function Dashboard() {
     if(!supabase||order.status==="cancelled"||!window.confirm("Cancel "+order.order_number+" and reverse its stock movement?")) return;
     setBusy(true);
     try {
-      const table=kind==="customer"?"sales_orders":"purchase_orders";
-      const itemTable=kind==="customer"?"sales_order_items":"purchase_order_items";
-      const fk=kind==="customer"?"sales_order_id":"purchase_order_id";
-      const items=await supabase.from(itemTable).select("product_id,quantity").eq(fk,order.id);
-      if(items.error) throw new Error(items.error.message);
-      const {error}=await supabase.from(table).update({status:"cancelled"}).eq("id",order.id);
+      const {error}=await supabase.rpc("cancel_wholesale_order",{p_order_id:order.id,p_kind:kind==="customer"?"sale":"purchase"});
       if(error) throw new Error(error.message);
-      for(const item of items.data||[]) {
-        const delta=kind==="customer"?Number(item.quantity):-Number(item.quantity);
-        const movement=await supabase.from("stock_movements").insert({product_id:item.product_id,movement_type:kind==="customer"?"return":"adjustment",quantity_delta:delta,reference_type:kind==="customer"?"sales_order":"purchase_order",reference_id:order.id,notes:"Cancellation reversal · "+order.order_number,created_by:profile?.id});
-        if(movement.error) throw new Error(movement.error.message);
-      }
       setNotice(order.order_number+" cancelled and stock reversed."); await loadData();
     } catch(e) {setError(e instanceof Error?e.message:"Could not cancel order.");}
     finally {setBusy(false);}
