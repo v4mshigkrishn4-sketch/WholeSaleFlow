@@ -2,6 +2,9 @@
 
 Wholesale operations management built with Next.js, TypeScript and Supabase.
 
+## Database deployment status
+The initial WholeSaleFlow schema, role-protection and security-hardening migrations have been applied to the existing Supabase project. The previous schema was preserved; the new tables were added alongside it. Four starter categories were seeded. Review the Supabase Security Advisor before production use.
+
 ## Current foundation
 - Email/password sign-in through Supabase Auth
 - Dashboard shell and product catalogue
