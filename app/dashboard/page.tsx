@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Command, LayoutDashboard, LogOut, Menu, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse, X, RefreshCw, AlertTriangle } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
@@ -9,8 +9,8 @@ type Product = { id: string; name: string; sku: string; quantity_on_hand: number
 type Party = { id: string; name: string; email?: string | null; phone?: string | null };
 type Order = { id: string; order_number: string; status: string; total: number; order_date: string; customer_id?: string; supplier_id?: string };
 type Movement = { id: string; movement_type: string; quantity_delta: number; created_at: string; notes?: string; products?: { name: string; sku: string } | null };
-type Profile = { full_name: string | null; role: string };
-type Tab = "Overview" | "Products" | "Inventory" | "Sales orders" | "Purchases" | "Customers" | "Suppliers" | "Reports" | "Settings";
+type Profile = { id: string; full_name: string | null; role: string; customer_id: string | null; is_active: boolean }; type Invoice = { id: string; invoice_number: string; total: number; status: string; issued_at: string; sales_order_id: string };
+type Tab = "Overview" | "Products" | "Inventory" | "Sales orders" | "Purchases" | "Customers" | "Suppliers" | "Reports" | "Settings" | "Users" | "Account";
 type Action = "product" | "customer" | "supplier" | "adjustment" | "sale" | "purchase" | null;
 
 const nav: { label: Tab; icon: typeof LayoutDashboard; hint: string }[] = [
@@ -22,7 +22,7 @@ const nav: { label: Tab; icon: typeof LayoutDashboard; hint: string }[] = [
   { label: "Customers", icon: Users, hint: "Customer directory" },
   { label: "Suppliers", icon: Truck, hint: "Supplier directory" },
   { label: "Reports", icon: BarChart3, hint: "Operational performance" },
-  { label: "Settings", icon: Settings, hint: "Workspace preferences" }
+  { label: "Settings", icon: Settings, hint: "Workspace preferences" }, { label: "Users", icon: Users, hint: "Manage team roles and customer access" }, { label: "Account", icon: ClipboardList, hint: "Your customer account and invoices" }
 ];
 
 const money = (value: number | string | null | undefined) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(value || 0));
@@ -30,6 +30,7 @@ const dateLabel = (value: string) => value ? new Date(value).toLocaleDateString(
 
 export default function Dashboard() {
   const router = useRouter();
+  const pathname = usePathname();
   const [tab, setTab] = useState<Tab>("Overview");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -38,6 +39,8 @@ export default function Dashboard() {
   const [sales, setSales] = useState<Order[]>([]);
   const [purchases, setPurchases] = useState<Order[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [teamProfiles, setTeamProfiles] = useState<Profile[]>([]);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -53,26 +56,49 @@ export default function Dashboard() {
     const session = await supabase.auth.getSession();
     if (!session.data.session) { router.replace("/"); return; }
     const uid = session.data.session.user.id;
+    const pr = await supabase.from("profiles").select("id,full_name,role,customer_id,is_active").eq("id",uid).maybeSingle();
+    if (pr.error || !pr.data || !pr.data.is_active) {
+      await supabase.auth.signOut(); router.replace("/"); setLoading(false);
+      setError(pr.error?.message || "This account is inactive or has no workspace profile."); return;
+    }
+    const current = pr.data as Profile;
+    setProfile(current);
+    const routes: Record<string,string> = {administrator:"/admin",manager:"/manager",inventory_staff:"/inventory",sales_staff:"/sales",customer:"/customer"};
+    const target = routes[current.role];
+    if (!target) { await supabase.auth.signOut(); router.replace("/"); setLoading(false); setError("Unrecognised account role."); return; }
+    if (pathname !== target) router.replace(target);
+    const admin = current.role === "administrator";
+    const manager = current.role === "manager";
+    const inventory = current.role === "inventory_staff";
+    const salesRole = current.role === "sales_staff";
+    const customerRole = current.role === "customer";
+    const seeCustomers = admin || manager || salesRole || customerRole;
+    const seeSuppliers = admin || manager || inventory;
+    const seeSales = admin || manager || salesRole || customerRole;
+    const seePurchases = admin || manager || inventory;
+    const seeStock = admin || manager || inventory;
     const results = await Promise.all([
-      supabase.from("profiles").select("full_name,role").eq("id", uid).maybeSingle(),
-      supabase.from("products").select("id,name,sku,quantity_on_hand,reorder_level,unit_price,cost_price,category_id").order("name").limit(500),
-      supabase.from("customers").select("id,name,email,phone").order("name").limit(500),
-      supabase.from("suppliers").select("id,name,email,phone").order("name").limit(500),
-      supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at", { ascending: false }).limit(100),
-      supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at", { ascending: false }).limit(100),
-      supabase.from("stock_movements").select("id,movement_type,quantity_delta,created_at,notes,products(name,sku)").order("created_at", { ascending: false }).limit(100)
+      supabase.from("products").select(salesRole || customerRole ? "id,name,sku,quantity_on_hand,reorder_level,unit_price,category_id" : "id,name,sku,quantity_on_hand,reorder_level,unit_price,cost_price,category_id").order("name").limit(500),
+      seeCustomers ? supabase.from("customers").select("id,name,email,phone").order("name").limit(500) : Promise.resolve({data:[],error:null}),
+      seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone").order("name").limit(500) : Promise.resolve({data:[],error:null}),
+      seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
+      seePurchases ? supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
+      seeStock ? supabase.from("stock_movements").select("id,movement_type,quantity_delta,created_at,notes,products(name,sku)").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
+      seeSales ? supabase.from("invoices").select("id,invoice_number,total,status,issued_at,sales_order_id").order("issued_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
+      admin ? supabase.from("profiles").select("id,full_name,role,customer_id,is_active").order("created_at",{ascending:false}).limit(500) : Promise.resolve({data:[],error:null})
     ]);
-    setProfile(results[0].data as Profile | null);
-    const failed = results.find((r) => r.error);
+    const failed = results.find(x => x.error);
     if (failed?.error) setError(failed.error.message);
-    setProducts((results[1].data ?? []) as Product[]);
-    setCustomers((results[2].data ?? []) as Party[]);
-    setSuppliers((results[3].data ?? []) as Party[]);
-    setSales((results[4].data ?? []) as Order[]);
-    setPurchases((results[5].data ?? []) as Order[]);
-    setMovements((results[6].data ?? []) as unknown as Movement[]);
+    setProducts((results[0].data || []) as Product[]);
+    setCustomers((results[1].data || []) as Party[]);
+    setSuppliers((results[2].data || []) as Party[]);
+    setSales((results[3].data || []) as Order[]);
+    setPurchases((results[4].data || []) as Order[]);
+    setMovements((results[5].data || []) as unknown as Movement[]);
+    setInvoices((results[6].data || []) as Invoice[]);
+    setTeamProfiles((results[7].data || []) as Profile[]);
     setLoading(false);
-  }, [router]);
+  }, [router, pathname]);
 
   useEffect(() => { void loadData(); }, [loadData]);
 
