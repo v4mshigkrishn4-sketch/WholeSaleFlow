@@ -159,7 +159,7 @@ as $$ select role from public.profiles where id = auth.uid() and is_active = tru
 
 create or replace function public.has_any_role(roles public.app_role[])
 returns boolean language sql stable security definer set search_path = public
-as $ select auth.uid() is not null and exists (select 1 from public.profiles where id = auth.uid() and is_active = true and role = any(roles)) $;
+as $$ select auth.uid() is not null and exists (select 1 from public.profiles where id = auth.uid() and is_active = true and role = any(roles)) $$;
 
 create or replace function public.set_updated_at()
 returns trigger language plpgsql set search_path = public
