@@ -142,3 +142,15 @@ select date_trunc('month',order_date)::date as month,count(*) as order_count,
 from public.sales_orders where private.current_app_role() in ('administrator','manager','sales_staff') group by 1;
 revoke all on public.inventory_summary,public.sales_summary from anon,authenticated;
 grant select on public.inventory_summary,public.sales_summary to authenticated;
+
+-- Cost figures are exposed only through an authenticated role-checking RPC.
+create or replace view private.product_cost_details as
+select id,cost_price from public.products
+where private.current_app_role() in ('administrator','manager','inventory_staff');
+grant select on private.product_cost_details to authenticated;
+create or replace function public.product_cost_details()
+returns table(product_id uuid,cost_price numeric)
+language sql stable security invoker set search_path = public,private
+as $ select id,cost_price from private.product_cost_details $;
+revoke all on function public.product_cost_details() from public,anon;
+grant execute on function public.product_cost_details() to authenticated;
