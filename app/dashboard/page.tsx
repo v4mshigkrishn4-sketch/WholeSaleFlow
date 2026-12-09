@@ -1,108 +1,191 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Activity, ArrowDownToLine, ArrowUpRight, Boxes, CircleDollarSign, ClipboardList, LayoutDashboard, LogOut, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse } from "lucide-react";
+import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Command, LayoutDashboard, LogOut, Menu, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse, X, RefreshCw, AlertTriangle } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
-type Product = { id: string; name: string; sku: string; quantity_on_hand: number; reorder_level: number; unit_price: number; };
-type Profile = { full_name: string | null; role: string; };
+type Product = { id: string; name: string; sku: string; quantity_on_hand: number; reorder_level: number; unit_price: number; cost_price?: number; category_id?: string | null };
+type Party = { id: string; name: string; email?: string | null; phone?: string | null };
+type Order = { id: string; order_number: string; status: string; total: number; order_date: string; customer_id?: string; supplier_id?: string };
+type Movement = { id: string; movement_type: string; quantity_delta: number; created_at: string; notes?: string; products?: { name: string; sku: string } | null };
+type Profile = { full_name: string | null; role: string };
+type Tab = "Overview" | "Products" | "Inventory" | "Sales orders" | "Purchases" | "Customers" | "Suppliers" | "Reports" | "Settings";
+type Action = "product" | "customer" | "supplier" | "adjustment" | "sale" | "purchase" | null;
 
-const nav = [
-  { label: "Overview", icon: LayoutDashboard },
-  { label: "Products", icon: Package },
-  { label: "Inventory", icon: Warehouse },
-  { label: "Sales orders", icon: ShoppingCart },
-  { label: "Purchases", icon: ArrowDownToLine },
-  { label: "Customers", icon: Users },
-  { label: "Suppliers", icon: Truck }
+const nav: { label: Tab; icon: typeof LayoutDashboard; hint: string }[] = [
+  { label: "Overview", icon: LayoutDashboard, hint: "Your business at a glance" },
+  { label: "Products", icon: Package, hint: "Catalogue and pricing" },
+  { label: "Inventory", icon: Warehouse, hint: "Stock levels and movements" },
+  { label: "Sales orders", icon: ShoppingCart, hint: "Customer orders and fulfilment" },
+  { label: "Purchases", icon: ArrowDownToLine, hint: "Supplier purchasing" },
+  { label: "Customers", icon: Users, hint: "Customer directory" },
+  { label: "Suppliers", icon: Truck, hint: "Supplier directory" },
+  { label: "Reports", icon: BarChart3, hint: "Operational performance" },
+  { label: "Settings", icon: Settings, hint: "Workspace preferences" }
 ];
+
+const money = (value: number | string | null | undefined) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(value || 0));
+const dateLabel = (value: string) => value ? new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 
 export default function Dashboard() {
   const router = useRouter();
+  const [tab, setTab] = useState<Tab>("Overview");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
-  const [search, setSearch] = useState("");
+  const [customers, setCustomers] = useState<Party[]>([]);
+  const [suppliers, setSuppliers] = useState<Party[]>([]);
+  const [sales, setSales] = useState<Order[]>([]);
+  const [purchases, setPurchases] = useState<Order[]>([]);
+  const [movements, setMovements] = useState<Movement[]>([]);
+  const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [showAdd, setShowAdd] = useState(false);
-  const [name, setName] = useState("");
-  const [sku, setSku] = useState("");
-  const [price, setPrice] = useState("0");
-  const [stock, setStock] = useState("0");
+  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<Action>(null);
+  const [mobileNav, setMobileNav] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      if (!supabase) { setLoading(false); setNotice("Connect Supabase to load live business data."); return; }
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) { router.replace("/"); return; }
-      const userId = sessionData.session.user.id;
-      const [{ data: p }, { data: items, error }] = await Promise.all([
-        supabase.from("profiles").select("full_name,role").eq("id", userId).maybeSingle(),
-        supabase.from("products").select("id,name,sku,quantity_on_hand,reorder_level,unit_price").order("name").limit(100)
-      ]);
-      if (!active) return;
-      setProfile(p as Profile | null);
-      if (error) setNotice(error.message);
-      setProducts((items ?? []) as Product[]);
-      setLoading(false);
-    }
-    load();
-    return () => { active = false; };
+  const loadData = useCallback(async () => {
+    if (!supabase) { setLoading(false); setError("Supabase is not configured. Add the public project URL and key."); return; }
+    setLoading(true); setError("");
+    const session = await supabase.auth.getSession();
+    if (!session.data.session) { router.replace("/"); return; }
+    const uid = session.data.session.user.id;
+    const results = await Promise.all([
+      supabase.from("profiles").select("full_name,role").eq("id", uid).maybeSingle(),
+      supabase.from("products").select("id,name,sku,quantity_on_hand,reorder_level,unit_price,cost_price,category_id").order("name").limit(500),
+      supabase.from("customers").select("id,name,email,phone").order("name").limit(500),
+      supabase.from("suppliers").select("id,name,email,phone").order("name").limit(500),
+      supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at", { ascending: false }).limit(100),
+      supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at", { ascending: false }).limit(100),
+      supabase.from("stock_movements").select("id,movement_type,quantity_delta,created_at,notes,products(name,sku)").order("created_at", { ascending: false }).limit(100)
+    ]);
+    setProfile(results[0].data as Profile | null);
+    const failed = results.find((r) => r.error);
+    if (failed?.error) setError(failed.error.message);
+    setProducts((results[1].data ?? []) as Product[]);
+    setCustomers((results[2].data ?? []) as Party[]);
+    setSuppliers((results[3].data ?? []) as Party[]);
+    setSales((results[4].data ?? []) as Order[]);
+    setPurchases((results[5].data ?? []) as Order[]);
+    setMovements((results[6].data ?? []) as unknown as Movement[]);
+    setLoading(false);
   }, [router]);
 
-  async function addProduct(event: React.FormEvent<HTMLFormElement>) {
+  useEffect(() => { void loadData(); }, [loadData]);
+
+  const lowStock = products.filter(p => p.quantity_on_hand <= p.reorder_level);
+  const revenue = sales.filter(o => o.status !== "cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0);
+  const filteredProducts = useMemo(() => products.filter(p => (p.name + " " + p.sku).toLowerCase().includes(query.toLowerCase())), [products, query]);
+  const filteredCustomers = useMemo(() => customers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [customers, query]);
+  const filteredSuppliers = useMemo(() => suppliers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [suppliers, query]);
+
+  function openAction(next: Action) { setNotice(""); setError(""); setAction(next); }
+  async function submitAction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase) return;
-    const { data: sessionData } = await supabase.auth.getSession();
-    if (!sessionData.session) { router.replace("/"); return; }
-    const { error } = await supabase.from("products").insert({
-      name, sku, unit_price: Number(price), quantity_on_hand: Number(stock), reorder_level: 5,
-      created_by: sessionData.session.user.id
-    });
-    if (error) setNotice(error.message);
-    else {
-      setNotice("Product created.");
-      setShowAdd(false); setName(""); setSku(""); setPrice("0"); setStock("0");
-      const { data } = await supabase.from("products").select("id,name,sku,quantity_on_hand,reorder_level,unit_price").order("name").limit(100);
-      setProducts((data ?? []) as Product[]);
-    }
+    if (!supabase || !action) return;
+    setBusy(true); setNotice(""); setError("");
+    const data = new FormData(event.currentTarget);
+    const session = await supabase.auth.getSession();
+    const uid = session.data.session?.user.id;
+    if (!uid) { router.replace("/"); return; }
+    const val = (key: string) => String(data.get(key) || "").trim();
+    let result: { error: { message: string } | null } = { error: null };
+    try {
+      if (action === "product") {
+        result = await supabase.from("products").insert({ name: val("name"), sku: val("sku"), unit_price: Number(val("unit_price")), cost_price: Number(val("cost_price") || 0), quantity_on_hand: Number(val("quantity") || 0), reorder_level: Number(val("reorder_level") || 0), created_by: uid });
+      } else if (action === "customer") {
+        result = await supabase.from("customers").insert({ name: val("name"), email: val("email") || null, phone: val("phone") || null, billing_address: val("address") || null });
+      } else if (action === "supplier") {
+        result = await supabase.from("suppliers").insert({ name: val("name"), email: val("email") || null, phone: val("phone") || null, address: val("address") || null });
+      } else if (action === "adjustment") {
+        const delta = Number(val("quantity_delta"));
+        result = await supabase.from("stock_movements").insert({ product_id: val("product_id"), movement_type: "adjustment", quantity_delta: delta, notes: val("notes") || "Manual stock adjustment", created_by: uid });
+      } else if (action === "sale" || action === "purchase") {
+        const isSale = action === "sale";
+        const product = products.find(p => p.id === val("product_id"));
+        const qty = Number(val("quantity"));
+        const unitPrice = Number(val("unit_price"));
+        if (!product || qty <= 0 || unitPrice < 0) throw new Error("Choose a product and enter a valid quantity and price.");
+        if (isSale && product.quantity_on_hand < qty) throw new Error("Not enough stock for this sale.");
+        const orderNumber = (isSale ? "SO-" : "PO-") + Date.now().toString().slice(-9);
+        const total = qty * unitPrice;
+        const header = isSale
+          ? await supabase.from("sales_orders").insert({ customer_id: val("party_id"), order_number: orderNumber, status: "confirmed", subtotal: total, total, created_by: uid }).select("id").single()
+          : await supabase.from("purchase_orders").insert({ supplier_id: val("party_id"), order_number: orderNumber, status: "confirmed", subtotal: total, total, created_by: uid }).select("id").single();
+        if (header.error) throw new Error(header.error.message);
+        const item = isSale
+          ? await supabase.from("sales_order_items").insert({ sales_order_id: header.data.id, product_id: product.id, quantity: qty, unit_price: unitPrice })
+          : await supabase.from("purchase_order_items").insert({ purchase_order_id: header.data.id, product_id: product.id, quantity: qty, unit_cost: unitPrice });
+        if (item.error) throw new Error(item.error.message);
+        const movement = await supabase.from("stock_movements").insert({ product_id: product.id, movement_type: isSale ? "sale" : "purchase", quantity_delta: isSale ? -qty : qty, reference_type: isSale ? "sales_order" : "purchase_order", reference_id: header.data.id, notes: orderNumber, created_by: uid });
+        if (movement.error) throw new Error(movement.error.message);
+      }
+      if (result.error) throw new Error(result.error.message);
+      setAction(null);
+      setNotice(action === "adjustment" ? "Stock movement recorded." : "Record created successfully.");
+      await loadData();
+    } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong. Please try again."); }
+    finally { setBusy(false); }
   }
 
-  async function signOut() {
-    await supabase?.auth.signOut();
-    router.replace("/");
-  }
+  async function signOut() { await supabase?.auth.signOut(); router.replace("/"); }
 
-  const lowStock = products.filter(p => p.quantity_on_hand <= p.reorder_level).length;
-  const filtered = products.filter(p => (p.name + " " + p.sku).toLowerCase().includes(search.toLowerCase()));
+  const actionTitle = action === "product" ? "Add a product" : action === "customer" ? "Add a customer" : action === "supplier" ? "Add a supplier" : action === "adjustment" ? "Adjust stock" : action === "sale" ? "Create sales order" : "Create purchase order";
 
-  return <main className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><span className="brand-icon"><Boxes size={21}/></span> WholeSaleFlow</div>
-      <div className="workspace-label">WORKSPACE</div>
-      <nav>{nav.map((item, i) => <a key={item.label} className={i===0?"nav-link active":"nav-link"} href={i===0?"/dashboard":"#"+item.label.toLowerCase().replaceAll(" ","-")}><item.icon size={17}/>{item.label}</a>)}</nav>
-      <div className="sidebar-bottom"><a className="nav-link" href="#settings"><Settings size={17}/>Settings</a><button className="nav-link signout" onClick={signOut}><LogOut size={17}/>Sign out</button></div>
-    </aside>
-    <section className="dashboard-main">
-      <header className="topbar"><div><span className="muted small">Workspace / Overview</span><h1>Good day{profile?.full_name ? ", " + profile.full_name.split(" ")[0] : ""}.</h1></div><div className="user-chip"><span className="avatar">{(profile?.full_name ?? "W").slice(0,1).toUpperCase()}</span><span><b>{profile?.full_name ?? "Workspace user"}</b><small>{profile?.role ?? "Loading role"}</small></span></div></header>
-      {notice && <div className="notice">{notice}</div>}
-      <div className="section-heading"><div><h2>Business overview</h2><p className="muted">A snapshot of your wholesale operations.</p></div><span className="date-pill"><Activity size={15}/> Live workspace</span></div>
-      <div className="stat-grid">
-        <article className="stat-card"><div className="stat-top"><span>Total products</span><Package size={18}/></div><strong>{loading?"—":products.length}</strong><small>Products in catalogue</small></article>
-        <article className="stat-card"><div className="stat-top"><span>Low stock items</span><Warehouse size={18}/></div><strong>{loading?"—":lowStock}</strong><small>At or below reorder level</small></article>
-        <article className="stat-card"><div className="stat-top"><span>Sales orders</span><ClipboardList size={18}/></div><strong>—</strong><small>Connect order workflow</small></article>
-        <article className="stat-card"><div className="stat-top"><span>Revenue</span><CircleDollarSign size={18}/></div><strong>—</strong><small>Connect invoice reporting</small></article>
-      </div>
-      <section className="panel" id="products">
-        <div className="panel-head"><div><h2>Product catalogue</h2><p className="muted">Manage products and monitor stock levels.</p></div><button className="primary-btn compact" onClick={()=>setShowAdd(v=>!v)}><Plus size={16}/> Add product</button></div>
-        {showAdd && <form className="product-form" onSubmit={addProduct}><label>Product name<input required value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Packaging cartons"/></label><label>SKU<input required value={sku} onChange={e=>setSku(e.target.value)} placeholder="SKU-001"/></label><label>Unit price<input required type="number" min="0" step="0.01" value={price} onChange={e=>setPrice(e.target.value)}/></label><label>Opening stock<input required type="number" min="0" step="1" value={stock} onChange={e=>setStock(e.target.value)}/></label><button className="primary-btn compact">Save product</button></form>}
-        <div className="table-tools"><div className="search-box"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search products or SKU"/></div><span className="muted small">{filtered.length} items</span></div>
-        <div className="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Unit price</th><th>On hand</th><th>Stock status</th></tr></thead><tbody>{filtered.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td className="muted">{p.sku}</td><td>{Number(p.unit_price).toFixed(2)}</td><td>{p.quantity_on_hand}</td><td><span className={p.quantity_on_hand<=p.reorder_level?"status warning":"status good"}>{p.quantity_on_hand<=p.reorder_level?"Low stock":"In stock"}</span></td></tr>)}{!filtered.length && <tr><td colSpan={5} className="empty">{loading?"Loading products...":"No products found. Add your first product to get started."}</td></tr>}</tbody></table></div>
+  return <main className="wf-app">
+    <header className="wf-top">
+      <div className="wf-brand"><span className="wf-mark"><Boxes size={20}/></span><span>WholeSale<span className="brand-accent">Flow</span></span><span className="wf-version">WORKSPACE</span></div>
+      <div className="wf-top-actions"><div className="global-search"><Search size={15}/><input aria-label="Search current section" placeholder="Search this section..." value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘ K</kbd></div><button className="icon-button" onClick={()=>void loadData()} aria-label="Refresh data"><RefreshCw size={17}/></button><div className="wf-user"><span className="wf-avatar">{(profile?.full_name || "W").slice(0,1).toUpperCase()}</span><span><b>{profile?.full_name || "Workspace user"}</b><small>{(profile?.role || "member").replaceAll("_"," ")}</small></span><ChevronDown size={14}/></div><button className="icon-button logout" onClick={signOut} aria-label="Sign out"><LogOut size={17}/></button></div>
+      <button className="icon-button mobile-menu" onClick={()=>setMobileNav(v=>!v)} aria-label="Toggle navigation"><Menu size={19}/></button>
+    </header>
+    <div className="wf-layout">
+      <aside className={mobileNav ? "wf-rail open" : "wf-rail"}>
+        <div className="rail-caption">YOUR WORKSPACE</div>
+        {nav.map(item => <button key={item.label} className={tab===item.label?"rail-link selected":"rail-link"} onClick={()=>{setTab(item.label);setQuery("");setMobileNav(false);}}><item.icon size={17}/><span>{item.label}</span>{item.label==="Inventory" && lowStock.length>0 && <i>{lowStock.length}</i>}</button>)}
+        <div className="rail-spacer"/>
+        <div className="rail-status"><span className={isSupabaseConfigured?"pulse-dot":"pulse-dot offline"}/><span><b>{isSupabaseConfigured?"Database connected":"Database offline"}</b><small>{loading?"Syncing workspace":"Live data sync"}</small></span></div>
+        <button className="rail-link rail-signout" onClick={signOut}><LogOut size={17}/><span>Sign out</span></button>
+      </aside>
+      <section className="wf-content">
+        <div className="content-heading"><div><div className="breadcrumbs">Workspace <span>/</span> {tab}</div><h1>{tab === "Overview" ? "Good day" + (profile?.full_name ? ", " + profile.full_name.split(" ")[0] : "") + "." : tab}</h1><p>{nav.find(n=>n.label===tab)?.hint}</p></div><div className="heading-actions"><span className="live-pill"><span/> LIVE</span>{tab==="Products" && <button className="wf-primary" onClick={()=>openAction("product")}><Plus size={16}/> Add product</button>}{tab==="Customers" && <button className="wf-primary" onClick={()=>openAction("customer")}><Plus size={16}/> Add customer</button>}{tab==="Suppliers" && <button className="wf-primary" onClick={()=>openAction("supplier")}><Plus size={16}/> Add supplier</button>}{tab==="Inventory" && <button className="wf-primary" onClick={()=>openAction("adjustment")}><Plus size={16}/> Adjust stock</button>}{tab==="Sales orders" && <button className="wf-primary" onClick={()=>openAction("sale")}><Plus size={16}/> New order</button>}{tab==="Purchases" && <button className="wf-primary" onClick={()=>openAction("purchase")}><Plus size={16}/> New purchase</button>}</div></div>
+        {notice && <div className="wf-alert success"><Check size={16}/>{notice}<button onClick={()=>setNotice("")}><X size={14}/></button></div>}
+        {error && <div className="wf-alert danger"><AlertTriangle size={16}/>{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
+        {tab==="Overview" && <div className="view-stack">
+          <div className="welcome-banner"><div><span className="banner-kicker">OPERATIONS SNAPSHOT</span><h2>Everything in motion.<br/><em>All in one place.</em></h2><p>Your wholesale workspace, updated with the latest business activity.</p></div><div className="banner-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="banner-cube"><Boxes size={52}/></div><span className="art-chip chip-one">STOCK <b>{products.length}</b></span><span className="art-chip chip-two">ORDERS <b>{sales.length+purchases.length}</b></span></div></div>
+          <div className="metric-grid"><Metric label="Products in catalogue" value={loading?"—":products.length.toString()} icon={<Package size={18}/>} note="Active product records"/><Metric label="Low stock alerts" value={loading?"—":lowStock.length.toString()} icon={<AlertTriangle size={18}/>} note="Needs replenishment" warn={lowStock.length>0}/><Metric label="Sales orders" value={loading?"—":sales.length.toString()} icon={<ShoppingCart size={18}/>} note="Orders recorded"/><Metric label="Sales value" value={loading?"—":money(revenue)} icon={<CircleDollarSign size={18}/>} note="Excluding cancelled orders"/></div>
+          <div className="overview-columns"><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">CATALOGUE</span><h3>Stock watchlist</h3></div><button className="text-action" onClick={()=>setTab("Inventory")}>View inventory <ArrowUpRight size={14}/></button></div><DataTable headers={["Product","SKU","On hand","Reorder at","Status"]} empty={loading?"Loading products…":"No products in catalogue yet."}>{lowStock.slice(0,6).map(p=><tr key={p.id}><td><b>{p.name}</b></td><td className="muted-cell">{p.sku}</td><td>{p.quantity_on_hand}</td><td>{p.reorder_level}</td><td><span className="wf-tag warning">Low stock</span></td></tr>)}</DataTable>{!lowStock.length&&!loading&&<div className="empty-hint"><Check size={16}/> All products are above their reorder levels.</div>}</section>
+          <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">SHORTCUTS</span><h3>Quick actions</h3></div><Command size={17} className="muted-icon"/></div><div className="action-list"><QuickAction icon={<Package/>} title="Add a product" desc="Expand your catalogue" onClick={()=>openAction("product")}/><QuickAction icon={<ShoppingCart/>} title="Create sales order" desc="Record a customer order" onClick={()=>openAction("sale")}/><QuickAction icon={<ArrowDownToLine/>} title="Record a purchase" desc="Restock from a supplier" onClick={()=>openAction("purchase")}/><QuickAction icon={<Users/>} title="Add a customer" desc="Build your customer list" onClick={()=>openAction("customer")}/></div></section></div>
+          <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">LATEST ACTIVITY</span><h3>Recent stock movements</h3></div><button className="text-action" onClick={()=>setTab("Inventory")}>All movements <ArrowUpRight size={14}/></button></div><MovementTable movements={movements.slice(0,5)} loading={loading}/></section>
+        </div>}
+        {tab==="Products" && <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">PRODUCT MANAGEMENT</span><h3>Product catalogue</h3><p>Search, review and add items to your wholesale catalogue.</p></div><span className="count-chip">{filteredProducts.length} items</span></div><DataTable headers={["Product","SKU","Unit price","Cost price","On hand","Status"]} empty={loading?"Loading products…":"No products found. Add your first product."}>{filteredProducts.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td className="muted-cell">{p.sku}</td><td>{money(p.unit_price)}</td><td>{money(p.cost_price)}</td><td>{p.quantity_on_hand}</td><td><span className={p.quantity_on_hand<=p.reorder_level?"wf-tag warning":"wf-tag good"}>{p.quantity_on_hand<=p.reorder_level?"Low stock":"In stock"}</span></td></tr>)}</DataTable></section>}
+        {tab==="Inventory" && <div className="view-stack"><div className="metric-grid three"><Metric label="Units on hand" value={products.reduce((s,p)=>s+p.quantity_on_hand,0).toLocaleString("en-IN")} icon={<Warehouse/>} note="Across all products"/><Metric label="Stock at risk" value={lowStock.length.toString()} icon={<AlertTriangle/>} note="At or below reorder point" warn={lowStock.length>0}/><Metric label="Movements logged" value={movements.length.toString()} icon={<Activity/>} note="Latest 100 records"/></div><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">INVENTORY CONTROL</span><h3>Current stock levels</h3></div><button className="wf-primary" onClick={()=>openAction("adjustment")}><Plus size={15}/> Adjust stock</button></div><DataTable headers={["Product","SKU","Available","Reorder level","Stock value","Status"]} empty={loading?"Loading inventory…":"No inventory records."}>{filteredProducts.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td className="muted-cell">{p.sku}</td><td>{p.quantity_on_hand}</td><td>{p.reorder_level}</td><td>{money(p.quantity_on_hand*Number(p.cost_price||0))}</td><td><span className={p.quantity_on_hand<=p.reorder_level?"wf-tag warning":"wf-tag good"}>{p.quantity_on_hand<=p.reorder_level?"Reorder":"Healthy"}</span></td></tr>)}</DataTable></section><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">AUDIT TRAIL</span><h3>Stock movement history</h3></div></div><MovementTable movements={movements} loading={loading}/></section></div>}
+        {tab==="Sales orders" && <OrdersTable title="Sales orders" subtitle="Orders placed by your customers." orders={sales} parties={customers} loading={loading} kind="customer"/>}
+        {tab==="Purchases" && <OrdersTable title="Purchase orders" subtitle="Orders placed with your suppliers." orders={purchases} parties={suppliers} loading={loading} kind="supplier"/>}
+        {tab==="Customers" && <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">RELATIONSHIPS</span><h3>Customers</h3><p>Manage the people and businesses you sell to.</p></div><span className="count-chip">{filteredCustomers.length} contacts</span></div><DataTable headers={["Customer","Email","Phone"]} empty={loading?"Loading customers…":"No customers yet. Add your first customer."}>{filteredCustomers.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td>{p.email||"—"}</td><td>{p.phone||"—"}</td></tr>)}</DataTable></section>}
+        {tab==="Suppliers" && <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">SUPPLY NETWORK</span><h3>Suppliers</h3><p>Manage the businesses that supply your inventory.</p></div><span className="count-chip">{filteredSuppliers.length} contacts</span></div><DataTable headers={["Supplier","Email","Phone"]} empty={loading?"Loading suppliers…":"No suppliers yet. Add your first supplier."}>{filteredSuppliers.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td>{p.email||"—"}</td><td>{p.phone||"—"}</td></tr>)}</DataTable></section>}
+        {tab==="Reports" && <div className="view-stack"><div className="metric-grid three"><Metric label="Sales value" value={money(revenue)} icon={<CircleDollarSign/>} note="Recorded order value"/><Metric label="Purchase value" value={money(purchases.reduce((s,o)=>s+Number(o.total||0),0))} icon={<Truck/>} note="Recorded purchase value"/><Metric label="Inventory cost" value={money(products.reduce((s,p)=>s+p.quantity_on_hand*Number(p.cost_price||0),0))} icon={<Boxes/>} note="Estimated cost of stock"/></div><div className="overview-columns"><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">SALES</span><h3>Recent sales orders</h3></div></div><DataTable headers={["Order","Date","Status","Total"]} empty="No sales orders yet.">{sales.slice(0,8).map(o=><tr key={o.id}><td><b>{o.order_number}</b></td><td>{dateLabel(o.order_date)}</td><td><span className="wf-tag good">{o.status}</span></td><td>{money(o.total)}</td></tr>)}</DataTable></section><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">PURCHASING</span><h3>Recent purchases</h3></div></div><DataTable headers={["Order","Date","Status","Total"]} empty="No purchase orders yet.">{purchases.slice(0,8).map(o=><tr key={o.id}><td><b>{o.order_number}</b></td><td>{dateLabel(o.order_date)}</td><td><span className="wf-tag good">{o.status}</span></td><td>{money(o.total)}</td></tr>)}</DataTable></section></div></div>}
+        {tab==="Settings" && <section className="wf-card settings-card"><span className="eyebrow">WORKSPACE PREFERENCES</span><h3>Workspace settings</h3><p>Basic workspace and connection information.</p><div className="settings-row"><span><b>Workspace</b><small>WholeSaleFlow wholesale operations</small></span><span className="wf-tag good">Active</span></div><div className="settings-row"><span><b>Signed-in user</b><small>{profile?.full_name || "Workspace user"}</small></span><span className="settings-value">{profile?.role?.replaceAll("_"," ") || "Member"}</span></div><div className="settings-row"><span><b>Database connection</b><small>Supabase project connection</small></span><span className={isSupabaseConfigured?"wf-tag good":"wf-tag warning"}>{isSupabaseConfigured?"Configured":"Not configured"}</span></div><div className="settings-row"><span><b>Data refresh</b><small>Reload latest records from database</small></span><button className="wf-secondary" onClick={()=>void loadData()}><RefreshCw size={14}/> Refresh data</button></div><div className="settings-row"><span><b>Session</b><small>End your current workspace session</small></span><button className="wf-secondary danger-text" onClick={signOut}><LogOut size={14}/> Sign out</button></div></section>}
+        <footer className="wf-footer"><span>WHOLESALEFLOW <b>·</b> OPERATIONS PLATFORM</span><span>Connected workspace <i/></span></footer>
       </section>
-      <div className="bottom-grid"><section className="panel"><div className="panel-head"><div><h2>Quick actions</h2><p className="muted">Common tasks for your team.</p></div></div><div className="quick-actions"><button onClick={()=>setShowAdd(true)}><Plus size={17}/>Create product<ArrowUpRight size={15}/></button><button onClick={()=>setNotice("Purchase order workflow is planned for the next module.")}><Truck size={17}/>New purchase order<ArrowUpRight size={15}/></button><button onClick={()=>setNotice("Sales order workflow is planned for the next module.")}><ShoppingCart size={17}/>Create sales order<ArrowUpRight size={15}/></button></div></section><section className="panel"><div className="panel-head"><div><h2>Getting started</h2><p className="muted">Your workspace setup checklist.</p></div></div><div className="check-row"><span className="check-dot">1</span><span><b>Connect your database</b><small>{isSupabaseConfigured?"Environment variables detected":"Add Supabase keys to .env.local"}</small></span></div><div className="check-row"><span className="check-dot">2</span><span><b>Invite your team</b><small>Set up staff accounts and roles</small></span></div><div className="check-row"><span className="check-dot">3</span><span><b>Add your catalogue</b><small>Enter products and opening stock</small></span></div></section></div>
-      <footer className="footer">WholeSaleFlow <span>Wholesale operations made clearer.</span></footer>
-    </section>
+      <aside className="wf-context"><div className="context-head"><span className="eyebrow">AT A GLANCE</span><Activity size={17}/></div><div className="context-date">{new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"})}</div><div className="context-block"><span>TEAM ROLE</span><b>{profile?.role?.replaceAll("_"," ") || "Workspace member"}</b></div><div className="context-block"><span>CATALOGUE SIZE</span><b>{products.length} <small>products</small></b></div><div className="context-block"><span>LOW STOCK</span><b className={lowStock.length?"warning-text":""}>{lowStock.length} <small>items</small></b></div><div className="context-quick"><span className="eyebrow">CREATE NEW</span><button onClick={()=>openAction("product")}><Plus size={14}/> Product</button><button onClick={()=>openAction("sale")}><Plus size={14}/> Sales order</button><button onClick={()=>openAction("purchase")}><Plus size={14}/> Purchase order</button></div><div className="context-note"><Boxes size={19}/><b>Built for better flow.</b><p>Keep every part of your wholesale operation moving together.</p></div></aside>
+    </div>
+    {action && <div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setAction(null);}}><section className="wf-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-head"><div><span className="eyebrow">WORKSPACE ACTION</span><h2 id="modal-title">{actionTitle}</h2></div><button className="icon-button" onClick={()=>setAction(null)} aria-label="Close dialog"><X size={18}/></button></div><form onSubmit={submitAction} className="modal-form">
+      {action==="product" && <><Field label="Product name" name="name" placeholder="e.g. Corrugated cartons" required/><Field label="SKU" name="sku" placeholder="WF-001" required/><div className="form-pair"><Field label="Selling price (₹)" name="unit_price" type="number" min="0" step="0.01" required/><Field label="Cost price (₹)" name="cost_price" type="number" min="0" step="0.01" defaultValue="0"/></div><div className="form-pair"><Field label="Opening quantity" name="quantity" type="number" min="0" step="1" defaultValue="0"/><Field label="Reorder level" name="reorder_level" type="number" min="0" step="1" defaultValue="5"/></div></>}
+      {action==="customer" && <><Field label="Customer / business name" name="name" placeholder="Business name" required/><Field label="Email address" name="email" type="email" placeholder="accounts@example.com"/><Field label="Phone number" name="phone" placeholder="+91 …"/><Field label="Billing address" name="address" placeholder="Street, city, PIN"/></>}
+      {action==="supplier" && <><Field label="Supplier / business name" name="name" placeholder="Supplier name" required/><Field label="Email address" name="email" type="email" placeholder="sales@example.com"/><Field label="Phone number" name="phone" placeholder="+91 …"/><Field label="Address" name="address" placeholder="Street, city, PIN"/></>}
+      {action==="adjustment" && <><SelectField label="Product" name="product_id" options={products.map(p=>({value:p.id,label:p.name+" · "+p.sku+" (on hand: "+p.quantity_on_hand+")"}))}/><Field label="Quantity change (+ to add, − to remove)" name="quantity_delta" type="number" step="1" required/><Field label="Reason / notes" name="notes" placeholder="Stock count correction" /></>}
+      {(action==="sale"||action==="purchase") && <><SelectField label={action==="sale"?"Customer":"Supplier"} name="party_id" options={(action==="sale"?customers:suppliers).map(p=>({value:p.id,label:p.name}))}/><SelectField label="Product" name="product_id" options={products.map(p=>({value:p.id,label:p.name+" · "+p.sku+" (available: "+p.quantity_on_hand+")"}))}/><div className="form-pair"><Field label="Quantity" name="quantity" type="number" min="1" step="1" required/><Field label={action==="sale"?"Unit selling price (₹)":"Unit cost (₹)"} name="unit_price" type="number" min="0" step="0.01" required defaultValue={action==="sale"?"0":"0"}/></div><p className="form-hint">{action==="sale"?"Stock is deducted when the order is recorded.":"Stock is added when the purchase is recorded."}</p></>}
+      <div className="modal-actions"><button type="button" className="wf-secondary" onClick={()=>setAction(null)}>Cancel</button><button className="wf-primary" disabled={busy}>{busy?"Saving…":"Save record"} <ArrowUpRight size={15}/></button></div>
+    </form></section></div>}
   </main>;
 }
+
+function Metric({label,value,icon,note,warn=false}:{label:string;value:string;icon:React.ReactNode;note:string;warn?:boolean}) { return <article className="metric-card"><div className="metric-icon">{icon}</div><span>{label}</span><strong className={warn?"warning-text":""}>{value}</strong><small>{note}</small></article>; }
+function QuickAction({icon,title,desc,onClick}:{icon:React.ReactNode;title:string;desc:string;onClick:()=>void}) { return <button className="quick-row" onClick={onClick}><span className="quick-icon">{icon}</span><span><b>{title}</b><small>{desc}</small></span><ArrowUpRight size={15}/></button>; }
+function DataTable({headers,children,empty}:{headers:string[];children:React.ReactNode;empty:string}) { const hasRows = Array.isArray(children) ? children.length>0 : Boolean(children); return <div className="wf-table-wrap"><table className="wf-table"><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{hasRows?children:<tr><td colSpan={headers.length} className="table-empty">{empty}</td></tr>}</tbody></table></div>; }
+function MovementTable({movements,loading}:{movements:Movement[];loading:boolean}) { return <DataTable headers={["Product","Movement","Quantity change","Date","Notes"]} empty={loading?"Loading movements…":"No stock movements recorded yet."}>{movements.map(m=><tr key={m.id}><td><b>{m.products?.name||"Product"}</b><small className="sub-cell">{m.products?.sku||""}</small></td><td><span className="wf-tag neutral">{m.movement_type}</span></td><td className={m.quantity_delta<0?"negative-value":"positive-value"}>{m.quantity_delta>0?"+":""}{m.quantity_delta}</td><td>{dateLabel(m.created_at)}</td><td>{m.notes||"—"}</td></tr>)}</DataTable>; }
+function OrdersTable({title,subtitle,orders,parties,loading,kind}:{title:string;subtitle:string;orders:Order[];parties:Party[];loading:boolean;kind:"customer"|"supplier"}) { return <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">ORDER MANAGEMENT</span><h3>{title}</h3><p>{subtitle}</p></div><span className="count-chip">{orders.length} orders</span></div><DataTable headers={["Order number",kind==="customer"?"Customer":"Supplier","Date","Status","Total"]} empty={loading?"Loading orders…":"No orders recorded yet."}>{orders.map(o=><tr key={o.id}><td><b>{o.order_number}</b></td><td>{parties.find(p=>p.id===(kind==="customer"?o.customer_id:o.supplier_id))?.name||"—"}</td><td>{dateLabel(o.order_date)}</td><td><span className="wf-tag good">{o.status.replaceAll("_"," ")}</span></td><td>{money(o.total)}</td></tr>)}</DataTable></section>; }
+function Field({label,name,placeholder,type="text",required=false,min,step,defaultValue}:{label:string;name:string;placeholder?:string;type?:string;required?:boolean;min?:string;step?:string;defaultValue?:string}) { return <label className="wf-field"><span>{label}</span><input name={name} type={type} placeholder={placeholder} required={required} min={min} step={step} defaultValue={defaultValue}/></label>; }
+function SelectField({label,name,options}:{label:string;name:string;options:{value:string;label:string}[]}) { return <label className="wf-field"><span>{label}</span><select name={name} required defaultValue=""><option value="" disabled>Select {label.toLowerCase()}</option>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>{options.length===0&&<small className="field-warning">Add the required records before creating this transaction.</small>}</label>; }
