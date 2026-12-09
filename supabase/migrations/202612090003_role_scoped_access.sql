@@ -158,6 +158,6 @@ grant select on private.product_cost_details to authenticated;
 create or replace function public.product_cost_details()
 returns table(product_id uuid,cost_price numeric)
 language sql stable security invoker set search_path = public,private
-as $ select id,cost_price from private.product_cost_details $;
+as $$ select id,cost_price from private.product_cost_details $$;
 revoke all on function public.product_cost_details() from public,anon;
 grant execute on function public.product_cost_details() to authenticated;
