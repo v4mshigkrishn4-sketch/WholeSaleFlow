@@ -8,7 +8,7 @@ as $$
 begin
   if new.role is distinct from old.role
      and not public.has_any_role(array['administrator']::public.app_role[]) then
-    raise exception 'Only an administrator can change a user's role';
+    raise exception 'Only an administrator can change a user role';
   end if;
   return new;
 end;
