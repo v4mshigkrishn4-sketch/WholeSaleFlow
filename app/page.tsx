@@ -22,8 +22,25 @@ export default function Home() {
     setBusy(true);
     const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
     setBusy(false);
-    if (authError) setError(authError.message);
-    else router.push("/dashboard");
+    if (authError) { setError(authError.message); return; }
+    const { data: authData } = await supabase.auth.getUser();
+    const uid = authData.user?.id;
+    if (!uid) { setError("Unable to verify your account. Please try again."); return; }
+    const { data: profile, error: profileError } = await supabase.from("profiles").select("role,customer_id,is_active").eq("id",uid).maybeSingle();
+    if (profileError || !profile || !profile.is_active) {
+      await supabase.auth.signOut();
+      setError(profileError?.message || "Your account is inactive or has no assigned workspace role.");
+      return;
+    }
+    if (profile.role === "customer" && !profile.customer_id) {
+      await supabase.auth.signOut();
+      setError("Your customer login is not linked to a customer account yet. Contact the administrator.");
+      return;
+    }
+    const routeByRole: Record<string,string> = { administrator:"/admin", manager:"/manager", inventory_staff:"/inventory", sales_staff:"/sales", customer:"/customer" };
+    const destination = routeByRole[profile.role];
+    if (!destination) { await supabase.auth.signOut(); setError("Your account has no valid role assigned."); return; }
+    router.replace(destination);
   }
 
   return <main className="auth-shell">
