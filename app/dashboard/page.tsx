@@ -103,6 +103,24 @@ export default function Dashboard() {
   useEffect(() => { void loadData(); }, [loadData]);
 
   const lowStock = products.filter(p => p.quantity_on_hand <= p.reorder_level);
+  const role = profile?.role || "sales_staff";
+  const roleTabs: Record<string,Tab[]> = {
+    administrator:["Overview","Products","Inventory","Sales orders","Purchases","Customers","Suppliers","Reports","Users","Settings"],
+    manager:["Overview","Products","Inventory","Sales orders","Purchases","Customers","Suppliers","Reports","Settings"],
+    inventory_staff:["Overview","Products","Inventory","Purchases","Suppliers","Settings"],
+    sales_staff:["Overview","Products","Sales orders","Customers","Reports","Settings"],
+    customer:["Overview","Products","Sales orders","Account"]
+  };
+  const visibleNav = nav.filter(item => (roleTabs[role] || ["Overview"]).includes(item.label));
+  const can = (key: Exclude<Action,null>) => ({
+    product:["administrator","manager","inventory_staff"].includes(role),
+    customer:["administrator","manager","sales_staff"].includes(role),
+    supplier:["administrator","manager","inventory_staff"].includes(role),
+    adjustment:["administrator","manager","inventory_staff"].includes(role),
+    sale:["administrator","manager","sales_staff"].includes(role),
+    purchase:["administrator","manager","inventory_staff"].includes(role)
+  }[key]);
+  const customerOrders = profile?.customer_id ? sales.filter(o => o.customer_id === profile.customer_id) : sales;
   const revenue = sales.filter(o => o.status !== "cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0);
   const filteredProducts = useMemo(() => products.filter(p => (p.name + " " + p.sku).toLowerCase().includes(query.toLowerCase())), [products, query]);
   const filteredCustomers = useMemo(() => customers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [customers, query]);
