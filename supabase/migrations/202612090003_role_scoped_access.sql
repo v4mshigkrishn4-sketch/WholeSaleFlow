@@ -14,6 +14,17 @@ grant execute on function private.current_customer_id() to authenticated;
 grant execute on function private.current_app_role() to authenticated;
 grant execute on function private.has_any_role(public.app_role[]) to authenticated;
 
+create or replace function public.prevent_profile_role_escalation()
+returns trigger language plpgsql security definer set search_path = public, private
+as $ 
+begin
+  if new.role is distinct from old.role
+     and private.current_app_role() <> 'administrator' then
+    raise exception 'Only an administrator can change a user role';
+  end if;
+  return new;
+end $;
+
 do $$ declare p record; begin
   for p in select schemaname,tablename,policyname from pg_policies where schemaname='public'
     and tablename = any(array['profiles','categories','suppliers','customers','products','stock_movements','purchase_orders','purchase_order_items','sales_orders','sales_order_items','invoices','payments','audit_logs','quick_action_usage'])
