@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Command, LayoutDashboard, LogOut, Menu, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse, X, RefreshCw, AlertTriangle } from "lucide-react";
+import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Command, LayoutDashboard, LogOut, Menu, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse, X, AlertTriangle } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 type Product = { id: string; name: string; sku: string; quantity_on_hand: number; reorder_level: number; unit_price: number; cost_price?: number; category_id?: string | null };
@@ -47,7 +47,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<Action>(null);
-  const [actionSource, setActionSource] = useState<"quick_action" | "section_button">("section_button");
+
   const [mobileNav, setMobileNav] = useState(false);
   const [profileMenu, setProfileMenu] = useState(false);
   const [editTarget,setEditTarget]=useState<{table:"products"|"customers"|"suppliers";record:Record<string,any>}|null>(null);
@@ -99,7 +99,8 @@ export default function Dashboard() {
     setSuppliers((results[2].data || []) as Party[]);
     setSales((results[3].data || []) as Order[]);
     setPurchases((results[4].data || []) as Order[]);
-    setMovements(((results[5].data || []) as any[]).map(m => ({...m, products: (results[0].data || []).find((p:any) => p.id===m.product_id) ? {name:(results[0].data || []).find((p:any) => p.id===m.product_id).name,sku:(results[0].data || []).find((p:any) => p.id===m.product_id).sku} : null})) as Movement[]);
+    const productById = new Map(((results[0].data || []) as Product[]).map(p => [p.id,p]));
+    setMovements(((results[5].data || []) as any[]).map(m => { const product=productById.get(m.product_id); return {...m,products:product?{name:product.name,sku:product.sku}:null}; }) as Movement[]);
     setInvoices((results[6].data || []) as Invoice[]);
     setTeamProfiles((results[7].data || []) as Profile[]);
     setLoading(false);
@@ -132,25 +133,9 @@ export default function Dashboard() {
   const filteredCustomers = useMemo(() => customers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [customers, query]);
   const filteredSuppliers = useMemo(() => suppliers.filter(p => (p.name + " " + (p.email || "")).toLowerCase().includes(query.toLowerCase())), [suppliers, query]);
 
-  async function recordActionUsage(next: Exclude<Action, null>, eventType: "opened" | "completed" | "failed", source: "quick_action" | "section_button", metadata: Record<string, unknown> = {}) {
-    if (!supabase) return;
-    const session = await supabase.auth.getSession();
-    const uid = session.data.session?.user.id;
-    if (!uid) return;
-    const labels: Record<Exclude<Action, null>, string> = {
-      product: "Add a product", customer: "Add a customer", supplier: "Add a supplier",
-      adjustment: "Adjust stock", sale: "Create sales order", purchase: "Record a purchase"
-    };
-    const { error } = await supabase.from("quick_action_usage").insert({
-      user_id: uid, action_key: next, action_label: labels[next], source, event_type: eventType, metadata
-    });
-    if (error) console.warn("Could not record quick action usage:", error.message);
-  }
-
   function openAction(next: Action, source: "quick_action" | "section_button" = "section_button") {
     if (next && !can(next)) { setError("Your role does not have permission to perform this action."); return; }
-    setNotice(""); setError(""); setAction(next); setActionSource(source);
-    if (next) void recordActionUsage(next, "opened", source);
+    setNotice(""); setError(""); setAction(next);
   }
   async function submitAction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -193,11 +178,10 @@ export default function Dashboard() {
         if (movement.error) throw new Error(movement.error.message);
       }
       if (result.error) throw new Error(result.error.message);
-      await recordActionUsage(action, "completed", actionSource);
       setAction(null);
       setNotice(action === "adjustment" ? "Stock movement recorded." : "Record created successfully.");
       await loadData();
-    } catch (e) { void recordActionUsage(action, "failed", actionSource, { reason: e instanceof Error ? e.message : "Unknown error" }); setError(e instanceof Error ? e.message : "Something went wrong. Please try again."); }
+    } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong. Please try again."); }
     finally { setBusy(false); }
   }
 
@@ -275,7 +259,7 @@ export default function Dashboard() {
         {tab==="Reports" && (role==="administrator"||role==="manager"||role==="sales_staff") && <div className="view-stack">{role==="sales_staff"?<div className="metric-grid three"><Metric label="Sales value" value={money(revenue)} icon={<CircleDollarSign/>} note="Recorded order value"/><Metric label="Sales orders" value={sales.length.toString()} icon={<ShoppingCart/>} note="Recorded orders"/><Metric label="Customers" value={customers.length.toString()} icon={<Users/>} note="Customer accounts"/></div>:<div className="metric-grid three"><Metric label="Sales value" value={money(revenue)} icon={<CircleDollarSign/>} note="Recorded order value"/><Metric label="Purchase value" value={money(purchases.reduce((s,o)=>s+Number(o.total||0),0))} icon={<Truck/>} note="Recorded purchase value"/><Metric label="Inventory cost" value={money(products.reduce((s,p)=>s+p.quantity_on_hand*Number(p.cost_price||0),0))} icon={<Boxes/>} note="Estimated cost of stock"/></div>}<div className="overview-columns"><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">SALES</span><h3>Recent sales orders</h3></div></div><DataTable headers={["Order","Date","Status","Total"]} empty="No sales orders yet.">{sales.slice(0,8).map(o=><tr key={o.id}><td><b>{o.order_number}</b></td><td>{dateLabel(o.order_date)}</td><td><span className="wf-tag good">{o.status}</span></td><td>{money(o.total)}</td></tr>)}</DataTable></section>{role!=="sales_staff" && <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">PURCHASING</span><h3>Recent purchases</h3></div></div><DataTable headers={["Order","Date","Status","Total"]} empty="No purchase orders yet.">{purchases.slice(0,8).map(o=><tr key={o.id}><td><b>{o.order_number}</b></td><td>{dateLabel(o.order_date)}</td><td><span className="wf-tag good">{o.status}</span></td><td>{money(o.total)}</td></tr>)}</DataTable></section>}</div></div>}
         {tab==="Users" && role==="administrator" && <section className="wf-card"><div className="card-heading"><div><span className="eyebrow">ACCESS CONTROL</span><h3>Team accounts and roles</h3><p>Create the user in Supabase Authentication → Users first. Then assign Customer and link the matching customer record here.</p></div><span className="count-chip">{teamProfiles.length} accounts</span></div><DataTable headers={["Account","Role","Customer account","Status"]} empty="No team accounts found.">{teamProfiles.map(member=><tr key={member.id}><td><b>{member.full_name||"Unnamed user"}</b><small className="sub-cell">{member.email||member.id}</small></td><td><select aria-label={"Role for "+member.full_name} value={member.role} onChange={async e=>{const newRole=e.target.value;const {error}=await supabase!.from("profiles").update({role:newRole,customer_id:newRole==="customer"?member.customer_id:null}).eq("id",member.id);if(error)setError(error.message);else{setNotice("Role updated.");await loadData();}}}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="inventory_staff">Inventory Manager</option><option value="sales_staff">Sales staff</option><option value="customer">Customer</option></select></td><td>{member.role==="customer"?<select aria-label={"Customer link for "+member.full_name} value={member.customer_id||""} onChange={async e=>{const {error}=await supabase!.from("profiles").update({customer_id:e.target.value||null}).eq("id",member.id);if(error)setError(error.message);else{setNotice("Customer account linked.");await loadData();}}}><option value="">Select customer</option>{customers.map(customer=><option key={customer.id} value={customer.id}>{customer.name}</option>)}</select>:"—"}</td><td><span className={member.is_active?"wf-tag good":"wf-tag warning"}>{member.is_active?"Active":"Inactive"}</span></td></tr>)}</DataTable><p className="form-hint">A customer login is enabled only after it is linked to a customer record. Role changes are restricted to administrators.</p></section>}
 {tab==="Account" && role==="customer" && <div className="view-stack"><section className="wf-card settings-card"><span className="eyebrow">CUSTOMER PORTAL</span><h3>Your account</h3><p>This portal shows only the customer record linked to your login.</p><div className="settings-row"><span><b>Customer</b><small>{customers[0]?.name||"No customer record linked"}</small></span><span className="settings-value">{customers[0]?.email||"—"}</span></div><div className="settings-row"><span><b>Contact number</b><small>{customers[0]?.phone||"—"}</small></span><span className="wf-tag good">Customer access</span></div></section><section className="wf-card"><div className="card-heading"><div><span className="eyebrow">BILLING</span><h3>Your invoices</h3></div><span className="count-chip">{invoices.length} invoices</span></div><DataTable headers={["Invoice","Issued","Status","Total"]} empty="No invoices are available for this account.">{invoices.map(invoice=><tr key={invoice.id}><td><b>{invoice.invoice_number}</b></td><td>{dateLabel(invoice.issued_at)}</td><td><span className="wf-tag neutral">{invoice.status}</span></td><td>{money(invoice.total)}</td></tr>)}</DataTable></section></div>}
-{tab==="Settings" && <section className="wf-card settings-card"><span className="eyebrow">WORKSPACE PREFERENCES</span><h3>Workspace settings</h3><p>Basic workspace and connection information.</p><div className="settings-row"><span><b>Workspace</b><small>WholeSaleFlow wholesale operations</small></span><span className="wf-tag good">Active</span></div><div className="settings-row"><span><b>Signed-in user</b><small>{profile?.full_name || "Workspace user"}</small></span><span className="settings-value">{profile?.role === "inventory_staff" ? "Inventory Manager" : profile?.role?.replaceAll("_"," ") || "Member"}</span></div><div className="settings-row"><span><b>Database connection</b><small>Supabase project connection</small></span><span className={isSupabaseConfigured?"wf-tag good":"wf-tag warning"}>{isSupabaseConfigured?"Configured":"Not configured"}</span></div><div className="settings-row"><span><b>Data refresh</b><small>Reload latest records from database</small></span><button className="wf-secondary" onClick={()=>void loadData()}><RefreshCw size={14}/> Refresh data</button></div><div className="settings-row"><span><b>Session</b><small>End your current workspace session</small></span><button className="wf-secondary danger-text" onClick={signOut}><LogOut size={14}/> Sign out</button></div></section>}
+{tab==="Settings" && <section className="wf-card settings-card"><span className="eyebrow">WORKSPACE PREFERENCES</span><h3>Workspace settings</h3><p>Basic workspace and connection information.</p><div className="settings-row"><span><b>Workspace</b><small>WholeSaleFlow wholesale operations</small></span><span className="wf-tag good">Active</span></div><div className="settings-row"><span><b>Signed-in user</b><small>{profile?.full_name || "Workspace user"}</small></span><span className="settings-value">{profile?.role === "inventory_staff" ? "Inventory Manager" : profile?.role?.replaceAll("_"," ") || "Member"}</span></div><div className="settings-row"><span><b>Database connection</b><small>Supabase project connection</small></span><span className={isSupabaseConfigured?"wf-tag good":"wf-tag warning"}>{isSupabaseConfigured?"Configured":"Not configured"}</span></div><div className="settings-row"><span><b>Session</b><small>End your current workspace session</small></span><button className="wf-secondary danger-text" onClick={signOut}><LogOut size={14}/> Sign out</button></div></section>}
         <footer className="wf-footer"><span>WHOLESALEFLOW <b>·</b> OPERATIONS PLATFORM</span><span>Connected workspace <i/></span></footer>
       </section>
       <aside className="wf-context"><div className="context-head"><span className="eyebrow">{role==="customer"?"MY ACCOUNT":"AT A GLANCE"}</span><Activity size={17}/></div><div className="context-date">{new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"})}</div><div className="context-block"><span>WORKSPACE ROLE</span><b>{roleLabel}</b></div>{role==="customer"?<><div className="context-block"><span>MY ORDERS</span><b>{customerOrders.length} <small>orders</small></b></div><div className="context-block"><span>MY INVOICES</span><b>{invoices.length} <small>invoices</small></b></div><div className="context-note"><ClipboardList size={19}/><b>Customer portal</b><p>Your account is limited to your own customer record, orders and invoices.</p></div></>:role==="sales_staff"?<><div className="context-block"><span>CUSTOMERS</span><b>{customers.length} <small>accounts</small></b></div><div className="context-block"><span>SALES ORDERS</span><b>{sales.length} <small>orders</small></b></div><div className="context-quick"><span className="eyebrow">SALES SHORTCUTS</span><button onClick={()=>openAction("sale","quick_action")}><Plus size={14}/> Sales order</button><button onClick={()=>openAction("customer","quick_action")}><Plus size={14}/> Customer</button></div></>:<><div className="context-block"><span>CATALOGUE SIZE</span><b>{products.length} <small>products</small></b></div><div className="context-block"><span>LOW STOCK</span><b className={lowStock.length?"warning-text":""}>{lowStock.length} <small>items</small></b></div>{(can("product")||can("purchase")||can("adjustment")||can("sale"))&&<div className="context-quick"><span className="eyebrow">CREATE NEW</span>{can("product")&&<button onClick={()=>openAction("product","quick_action")}><Plus size={14}/> Product</button>}{can("sale")&&<button onClick={()=>openAction("sale","quick_action")}><Plus size={14}/> Sales order</button>}{can("purchase")&&<button onClick={()=>openAction("purchase","quick_action")}><Plus size={14}/> Purchase order</button>}{can("adjustment")&&<button onClick={()=>openAction("adjustment","quick_action")}><Plus size={14}/> Stock adjustment</button>}</div>}<div className="context-note"><Boxes size={19}/><b>Built for better flow.</b><p>Keep every part of your wholesale operation moving together.</p></div></>}</aside>
