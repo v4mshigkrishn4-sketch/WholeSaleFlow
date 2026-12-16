@@ -6,7 +6,7 @@ import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, Chevr
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 type Product = { id: string; name: string; sku: string; quantity_on_hand: number; reorder_level: number; unit_price: number; cost_price?: number; category_id?: string | null };
-type Party = { id: string; name: string; email?: string | null; phone?: string | null; billing_address?:string|null; shipping_address?:string|null; address?:string|null; tax_number?:string|null; credit_limit?:number|null; notes?:string|null };
+type Party = { id: string; name: string; email?: string | null; phone?: string | null; billing_address?:string|null; shipping_address?:string|null; address?:string|null; tax_number?:string|null; credit_limit?:number|null; notes?:string|null; is_active?:boolean };
 type Order = { id: string; order_number: string; status: string; total: number; order_date: string; customer_id?: string; supplier_id?: string };
 type Movement = { id: string; movement_type: string; quantity_delta: number; created_at: string; notes?: string; products?: { name: string; sku: string } | null };
 type Profile = { id: string; full_name: string | null; email: string | null; role: string; customer_id: string | null; is_active: boolean }; type Invoice = { id: string; invoice_number: string; total: number; status: string; issued_at: string; sales_order_id: string }; type ManagerSummary = { product_count:number; customer_count:number; supplier_count:number; sales_order_count:number; purchase_order_count:number; low_stock_count:number; inventory_units:number; sales_total:number; purchase_total:number; stock_value:number };
@@ -83,8 +83,8 @@ export default function Dashboard() {
     const seeStock = admin || inventory;
     const results = await Promise.all([
       (manager ? Promise.resolve({data:[],error:null}) : customerRole ? supabase.from("product_catalogue").select("*").order("name").limit(500) : salesRole ? supabase.rpc("product_sales") : supabase.rpc("product_operations")),
-      seeCustomers ? supabase.from("customers").select("id,name,email,phone,billing_address,shipping_address,tax_number,credit_limit").order("name").limit(500) : Promise.resolve({data:[],error:null}),
-      seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone,address,tax_number,notes").order("name").limit(500) : Promise.resolve({data:[],error:null}),
+      seeCustomers ? supabase.from("customers").select("id,name,email,phone,billing_address,shipping_address,tax_number,credit_limit,is_active").eq("is_active",true).order("name").limit(500) : Promise.resolve({data:[],error:null}),
+      seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone,address,tax_number,notes,is_active").eq("is_active",true).order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seePurchases ? supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeStock ? supabase.from("stock_movements").select("id,product_id,movement_type,quantity_delta,created_at,notes").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
@@ -96,7 +96,7 @@ export default function Dashboard() {
     const failures = results.filter(x => x.error).map(x => x.error!.message);
     if (failures.length) setError(failures.join(" · "));
     const costByProduct = new Map(((results[8].data || []) as {product_id:string;cost_price:number}[]).map(item => [item.product_id,Number(item.cost_price)]));
-    setProducts(((results[0].data || []) as any[]).map(p => ({...p, quantity_on_hand:Number(p.quantity_on_hand ?? 0), reorder_level:Number(p.reorder_level ?? 0), cost_price:costByProduct.get(p.id) ?? undefined})) as Product[]);
+    setProducts(((results[0].data || []) as any[]).filter(p=>p.is_active!==false).map(p => ({...p, quantity_on_hand:Number(p.quantity_on_hand ?? 0), reorder_level:Number(p.reorder_level ?? 0), cost_price:costByProduct.get(p.id) ?? undefined})) as Product[]);
     setCustomers((results[1].data || []) as Party[]);
     setSuppliers((results[2].data || []) as Party[]);
     setSales((results[3].data || []) as Order[]);
@@ -211,11 +211,37 @@ export default function Dashboard() {
     setEditTarget(null);setNotice("All changes saved to Supabase.");await loadData();
   }
   async function removeRecord() {
-    if(!supabase||!removeTarget)return; setBusy(true);
-    const {error}=await supabase.from(removeTarget.table).delete().eq("id",removeTarget.id);
-    setBusy(false);
-    if(error){setError(error.message);return;}
-    setNotice(removeTarget.label+" removed.");setRemoveTarget(null);await loadData();
+    if(!supabase||!removeTarget||busy)return;
+    setBusy(true);setError("");setNotice("");
+    try {
+      const {table,id,label}=removeTarget;
+      const references = table==="products"
+        ? await Promise.all([
+            supabase.from("sales_order_items").select("id",{count:"exact",head:true}).eq("product_id",id),
+            supabase.from("purchase_order_items").select("id",{count:"exact",head:true}).eq("product_id",id),
+            supabase.from("stock_movements").select("id",{count:"exact",head:true}).eq("product_id",id)
+          ])
+        : table==="customers"
+          ? [await supabase.from("sales_orders").select("id",{count:"exact",head:true}).eq("customer_id",id)]
+          : [await supabase.from("purchase_orders").select("id",{count:"exact",head:true}).eq("supplier_id",id)];
+      const referenceError=references.find(r=>r.error);
+      if(referenceError) throw new Error("Could not verify linked records: "+referenceError.error!.message);
+      const hasHistory=references.some(r=>(r.count||0)>0);
+      if(hasHistory) {
+        const {error}=await supabase.from(table).update({is_active:false}).eq("id",id).select("id").single();
+        if(error) throw new Error(error.message);
+        setNotice(label+" archived because it is linked to existing transactions or stock history. Historical records were preserved.");
+      } else {
+        const {data,error}=await supabase.from(table).delete().eq("id",id).select("id").maybeSingle();
+        if(error) throw new Error(error.message);
+        if(!data) throw new Error("No record was removed. It may already be deleted or your account may not have permission.");
+        setNotice(label+" permanently removed.");
+      }
+      setRemoveTarget(null);
+      await loadData();
+    } catch(e) {
+      setError(e instanceof Error?e.message:"Could not remove this record. Please try again.");
+    } finally {setBusy(false);}
   }
   async function cancelOrder(order:Order,kind:"customer"|"supplier") {
     if(!supabase||order.status==="cancelled"||!window.confirm("Cancel "+order.order_number+" and reverse its stock movement?")) return;
