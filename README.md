@@ -49,10 +49,10 @@ The connected Supabase database includes fictional demonstration records for a B
 To add or restore the repeatable scenario dataset after applying the schema and base seed, run `supabase/demo_scenarios.sql` in the Supabase SQL Editor. The script uses stable demo SKUs, order numbers and payment references so it can be re-run without duplicating its records.
 
 The scenarios include:
-- **Product and stock variety:** 10 additional products across beverages, cleaning, electronics, safety and stationery; opening balances and replenishment receipts; stock levels above, near and below reorder thresholds can be explored as you adjust stock.
+- **Product and stock variety:** 10 additional products across beverages, cleaning, electronics, safety and stationery; opening balances, replenishment receipts, a low-stock item and an out-of-stock item.
 - **Supplier purchasing:** purchase orders in draft, submitted, confirmed, processing, partially fulfilled, fulfilled and cancelled states.
 - **Customer sales:** sales orders in draft, submitted, confirmed, processing, partially fulfilled, fulfilled and cancelled states, with a mix of order dates and due dates.
-- **Billing:** pending, partially paid, paid and failed invoice examples, with linked bank-transfer and UPI payment records.
+- **Billing:** pending, overdue, partially paid, paid, failed and refunded invoice examples, with linked bank-transfer and UPI payment records.
 - **Operational history:** linked purchase receipts and sales shipments appear in the stock movement ledger, so users can trace why quantities changed.
 
 Suggested walkthrough:
