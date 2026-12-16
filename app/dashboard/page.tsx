@@ -233,9 +233,15 @@ export default function Dashboard() {
         setNotice(label+" archived because it is linked to existing transactions or stock history. Historical records were preserved.");
       } else {
         const {data,error}=await supabase.from(table).delete().eq("id",id).select("id").maybeSingle();
-        if(error) throw new Error(error.message);
-        if(!data) throw new Error("No record was removed. It may already be deleted or your account may not have permission.");
-        setNotice(label+" permanently removed.");
+        if(error?.code==="23503") {
+          const {error:archiveError}=await supabase.from(table).update({is_active:false}).eq("id",id).select("id").single();
+          if(archiveError) throw new Error(archiveError.message);
+          setNotice(label+" archived because it is linked to existing records. Historical data was preserved.");
+        } else if(error) throw new Error(error.message);
+        else {
+          if(!data) throw new Error("No record was removed. It may already be deleted or your account may not have permission.");
+          setNotice(label+" permanently removed.");
+        }
       }
       setRemoveTarget(null);
       await loadData();
