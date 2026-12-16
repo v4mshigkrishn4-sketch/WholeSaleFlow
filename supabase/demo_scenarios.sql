@@ -167,7 +167,7 @@ update public.invoices i set total=so.total from public.sales_orders so
 where i.sales_order_id=so.id and so.order_number like 'WF-DEMO-SO-%';
 
 insert into public.payments(invoice_id,amount,payment_method,reference,paid_at)
-select i.id,case when v.reference in ('DEMO-PAY-001','DEMO-PAY-002','DEMO-PAY-008') then i.total else round(i.total*0.45,2) end,
+select i.id,case when v.reference in ('DEMO-PAY-001','DEMO-PAY-002','DEMO-PAY-008','DEMO-PAY-010-ORIGINAL') then i.total else round(i.total*0.45,2) end,
 v.method,v.reference,current_date-v.days_ago
 from (values
 ('WF-DEMO-INV-001','bank_transfer','DEMO-PAY-001',40),
