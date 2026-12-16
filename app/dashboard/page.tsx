@@ -53,7 +53,7 @@ export default function Dashboard() {
   const [profileMenu, setProfileMenu] = useState(false);
   const [editTarget,setEditTarget]=useState<{table:"products"|"customers"|"suppliers";record:Record<string,any>}|null>(null);
   const [removeTarget,setRemoveTarget]=useState<{table:"products"|"customers"|"suppliers";id:string;label:string}|null>(null);
-  const [orderDetail,setOrderDetail]=useState<{order:Order;items:any[];invoices:any[];payments:any[];loading:boolean;error:string}>|null>(null);
+  const [orderDetail,setOrderDetail]=useState<{order:Order;items:any[];invoices:any[];payments:any[];loading:boolean;error:string}|null>(null);
 
   const loadData = useCallback(async () => {
     if (!supabase) { setLoading(false); setError("Supabase is not configured. Add the public project URL and key."); return; }
