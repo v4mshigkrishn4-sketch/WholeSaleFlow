@@ -9,7 +9,7 @@ type Product = { id: string; name: string; sku: string; quantity_on_hand: number
 type Party = { id: string; name: string; email?: string | null; phone?: string | null; billing_address?:string|null; shipping_address?:string|null; address?:string|null; tax_number?:string|null; credit_limit?:number|null; notes?:string|null };
 type Order = { id: string; order_number: string; status: string; total: number; order_date: string; customer_id?: string; supplier_id?: string };
 type Movement = { id: string; movement_type: string; quantity_delta: number; created_at: string; notes?: string; products?: { name: string; sku: string } | null };
-type Profile = { id: string; full_name: string | null; email: string | null; role: string; customer_id: string | null; is_active: boolean }; type Invoice = { id: string; invoice_number: string; total: number; status: string; issued_at: string; sales_order_id: string };
+type Profile = { id: string; full_name: string | null; email: string | null; role: string; customer_id: string | null; is_active: boolean }; type Invoice = { id: string; invoice_number: string; total: number; status: string; issued_at: string; sales_order_id: string }; type ManagerSummary = { product_count:number; customer_count:number; supplier_count:number; sales_order_count:number; purchase_order_count:number; low_stock_count:number; inventory_units:number; sales_total:number; purchase_total:number; stock_value:number };
 type Tab = "Overview" | "Products" | "Inventory" | "Sales orders" | "Purchases" | "Customers" | "Suppliers" | "Reports" | "Settings" | "Users" | "Account";
 type Action = "product" | "customer" | "supplier" | "adjustment" | "sale" | "purchase" | null;
 
@@ -41,6 +41,7 @@ export default function Dashboard() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [teamProfiles, setTeamProfiles] = useState<Profile[]>([]);
+  const [managerSummary,setManagerSummary]=useState<ManagerSummary|null>(null);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -75,13 +76,13 @@ export default function Dashboard() {
     const inventory = current.role === "inventory_staff";
     const salesRole = current.role === "sales_staff";
     const customerRole = current.role === "customer";
-    const seeCustomers = admin || manager || salesRole || customerRole;
-    const seeSuppliers = admin || manager || inventory;
-    const seeSales = admin || manager || salesRole || customerRole;
-    const seePurchases = admin || manager || inventory;
-    const seeStock = admin || manager || inventory;
+    const seeCustomers = admin || salesRole || customerRole;
+    const seeSuppliers = admin || inventory;
+    const seeSales = admin || salesRole || customerRole;
+    const seePurchases = admin || inventory;
+    const seeStock = admin || inventory;
     const results = await Promise.all([
-      supabase.from(customerRole ? "product_catalogue" : salesRole ? "product_sales" : "product_operations").select("*").order("name").limit(500),
+      (manager ? Promise.resolve({data:[],error:null}) : supabase.from(customerRole ? "product_catalogue" : salesRole ? "product_sales" : "product_operations").select("*").order("name").limit(500)),
       seeCustomers ? supabase.from("customers").select("id,name,email,phone,billing_address,shipping_address,tax_number,credit_limit").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone,address,tax_number,notes").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
@@ -89,7 +90,8 @@ export default function Dashboard() {
       seeStock ? supabase.from("stock_movements").select("id,product_id,movement_type,quantity_delta,created_at,notes").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("invoices").select("id,invoice_number,total,status,issued_at,sales_order_id").order("issued_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       admin ? supabase.from("profiles").select("id,full_name,email,role,customer_id,is_active").order("created_at",{ascending:false}).limit(500) : Promise.resolve({data:[],error:null}),
-      (admin || manager || inventory) ? supabase.rpc("product_cost_details") : Promise.resolve({data:[],error:null})
+      (admin || inventory) ? supabase.rpc("product_cost_details") : Promise.resolve({data:[],error:null}),
+      (admin || manager) ? supabase.rpc("manager_dashboard_summary") : Promise.resolve({data:null,error:null})
     ]);
     const failures = results.filter(x => x.error).map(x => x.error!.message);
     if (failures.length) setError(failures.join(" · "));
@@ -103,6 +105,7 @@ export default function Dashboard() {
     setMovements(((results[5].data || []) as any[]).map(m => { const product=productById.get(m.product_id); return {...m,products:product?{name:product.name,sku:product.sku}:null}; }) as Movement[]);
     setInvoices((results[6].data || []) as Invoice[]);
     setTeamProfiles((results[7].data || []) as Profile[]);
+    setManagerSummary((results[9].data || null) as ManagerSummary|null);
     setLoading(false);
   }, [router, pathname]);
 
@@ -113,19 +116,19 @@ export default function Dashboard() {
   const roleLabel = role === "inventory_staff" ? "Inventory Manager" : role.replaceAll("_"," ");
   const roleTabs: Record<string,Tab[]> = {
     administrator:["Overview","Products","Inventory","Sales orders","Purchases","Customers","Suppliers","Reports","Users","Settings"],
-    manager:["Overview","Products","Inventory","Sales orders","Purchases","Customers","Suppliers","Reports","Settings"],
+    manager:["Overview","Reports","Settings"],
     inventory_staff:["Overview","Products","Inventory","Purchases","Suppliers","Settings"],
     sales_staff:["Overview","Products","Sales orders","Customers","Reports","Settings"],
     customer:["Overview","Products","Sales orders","Account"]
   };
   const visibleNav = nav.filter(item => (roleTabs[role] || ["Overview"]).includes(item.label));
   const can = (key: Exclude<Action,null>) => ({
-    product:["administrator","manager","inventory_staff"].includes(role),
-    customer:["administrator","manager","sales_staff"].includes(role),
-    supplier:["administrator","manager","inventory_staff"].includes(role),
-    adjustment:["administrator","manager","inventory_staff"].includes(role),
-    sale:["administrator","manager","sales_staff"].includes(role),
-    purchase:["administrator","manager","inventory_staff"].includes(role)
+    product:["administrator","inventory_staff"].includes(role),
+    customer:["administrator","sales_staff"].includes(role),
+    supplier:["administrator","inventory_staff"].includes(role),
+    adjustment:["administrator","inventory_staff"].includes(role),
+    sale:["administrator","sales_staff"].includes(role),
+    purchase:["administrator","inventory_staff"].includes(role)
   }[key]);
   const customerOrders = profile?.customer_id ? sales.filter(o => o.customer_id === profile.customer_id) : sales;
   const revenue = sales.filter(o => o.status !== "cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0);
