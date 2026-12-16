@@ -148,7 +148,7 @@ select so.id,'WF-DEMO-INV-'||lpad(v.n::text,3,'0'),so.order_date,so.order_date+3
 from (values
 ('WF-DEMO-SO-001',1,'paid'),('WF-DEMO-SO-002',2,'paid'),('WF-DEMO-SO-003',3,'partial'),
 ('WF-DEMO-SO-004',4,'pending'),('WF-DEMO-SO-005',5,'pending'),('WF-DEMO-SO-008',8,'paid'),
-('WF-DEMO-SO-009',9,'partial'),('WF-DEMO-SO-011',11,'failed'),('WF-DEMO-SO-012',12,'pending')
+('WF-DEMO-SO-009',9,'partial'),('WF-DEMO-SO-010',10,'refunded'),('WF-DEMO-SO-011',11,'failed'),('WF-DEMO-SO-012',12,'pending')
 ) v(order_number,n,invoice_status)
 join public.sales_orders so on so.order_number=v.order_number
 where not exists(select 1 from public.invoices i where i.sales_order_id=so.id);
@@ -174,7 +174,8 @@ from (values
 ('WF-DEMO-INV-002','upi','DEMO-PAY-002',34),
 ('WF-DEMO-INV-003','bank_transfer','DEMO-PAY-003-PART',18),
 ('WF-DEMO-INV-008','upi','DEMO-PAY-008',28),
-('WF-DEMO-INV-009','bank_transfer','DEMO-PAY-009-PART',12)
+('WF-DEMO-INV-009','bank_transfer','DEMO-PAY-009-PART',12),
+('WF-DEMO-INV-010','upi','DEMO-PAY-010-ORIGINAL',16)
 ) v(invoice_number,method,reference,days_ago)
 join public.invoices i on i.invoice_number=v.invoice_number
 where not exists(select 1 from public.payments p where p.reference=v.reference);
@@ -183,3 +184,15 @@ update public.payments p set amount=case
 when p.reference in ('DEMO-PAY-001','DEMO-PAY-002','DEMO-PAY-008') then i.total
 else round(i.total*0.45,2) end
 from public.invoices i where p.invoice_id=i.id and p.reference like 'DEMO-PAY-%';
+
+-- Deliberate low-stock and stockout examples for the inventory workspace.
+insert into public.stock_movements(product_id,movement_type,quantity_delta,reference_type,notes)
+select p.id,'adjustment',v.delta,'demo_seed',v.note
+from (values
+('WF-DEMO-005',-9,'Demo cycle count correction: low stock scenario'),
+('WF-DEMO-010',-90,'Demo demand spike: out-of-stock scenario')
+) v(sku,delta,note)
+join public.products p on p.sku=v.sku
+where not exists(select 1 from public.stock_movements m where m.product_id=p.id and m.reference_type='demo_seed' and m.notes=v.note);
+
+update public.invoices set due_at=issued_at+7 where invoice_number='WF-DEMO-INV-004';
