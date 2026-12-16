@@ -82,7 +82,7 @@ export default function Dashboard() {
     const seePurchases = admin || inventory;
     const seeStock = admin || inventory;
     const results = await Promise.all([
-      (manager ? Promise.resolve({data:[],error:null}) : supabase.from(customerRole ? "product_catalogue" : salesRole ? "product_sales" : "product_operations").select("*").order("name").limit(500)),
+      (manager ? Promise.resolve({data:[],error:null}) : customerRole ? supabase.from("product_catalogue").select("*").order("name").limit(500) : salesRole ? supabase.rpc("product_sales") : supabase.rpc("product_operations")),
       seeCustomers ? supabase.from("customers").select("id,name,email,phone,billing_address,shipping_address,tax_number,credit_limit").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone,address,tax_number,notes").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
