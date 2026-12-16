@@ -215,35 +215,11 @@ export default function Dashboard() {
     setBusy(true);setError("");setNotice("");
     try {
       const {table,id,label}=removeTarget;
-      const references = table==="products"
-        ? await Promise.all([
-            supabase.from("sales_order_items").select("id",{count:"exact",head:true}).eq("product_id",id),
-            supabase.from("purchase_order_items").select("id",{count:"exact",head:true}).eq("product_id",id),
-            supabase.from("stock_movements").select("id",{count:"exact",head:true}).eq("product_id",id)
-          ])
-        : table==="customers"
-          ? [await supabase.from("sales_orders").select("id",{count:"exact",head:true}).eq("customer_id",id)]
-          : [await supabase.from("purchase_orders").select("id",{count:"exact",head:true}).eq("supplier_id",id)];
-      const referenceError=references.find(r=>r.error);
-      if(referenceError) throw new Error("Could not verify linked records: "+referenceError.error!.message);
-      const hasHistory=references.some(r=>(r.count||0)>0);
-      if(hasHistory) {
-        const {error}=await supabase.from(table).update({is_active:false}).eq("id",id).select("id").single();
-        if(error) throw new Error(error.message);
-        setNotice(label+" archived because it is linked to existing transactions or stock history. Historical records were preserved.");
-      } else {
-        const {data,error}=await supabase.from(table).delete().eq("id",id).select("id").maybeSingle();
-        if(error?.code==="23503") {
-          const {error:archiveError}=await supabase.from(table).update({is_active:false}).eq("id",id).select("id").single();
-          if(archiveError) throw new Error(archiveError.message);
-          setNotice(label+" archived because it is linked to existing records. Historical data was preserved.");
-        } else if(error) throw new Error(error.message);
-        else {
-          if(!data) throw new Error("No record was removed. It may already be deleted or your account may not have permission.");
-          setNotice(label+" permanently removed.");
-        }
-      }
+      const {data,error}=await supabase.rpc("remove_business_record",{p_table:table,p_id:id});
+      if(error) throw new Error(error.message);
+      if(!data?.archived) throw new Error("The database did not confirm the removal.");
       setRemoveTarget(null);
+      setNotice(label+" removed from active records. Linked orders and history have been preserved.");
       await loadData();
     } catch(e) {
       setError(e instanceof Error?e.message:"Could not remove this record. Please try again.");
@@ -313,7 +289,7 @@ export default function Dashboard() {
       {editTarget.table==="suppliers"&&<><Field label="Supplier / business name" name="name" required defaultValue={editTarget.record.name}/><div className="form-pair"><Field label="Email" name="email" type="email" defaultValue={editTarget.record.email||""}/><Field label="Phone" name="phone" defaultValue={editTarget.record.phone||""}/></div><Field label="Address" name="address" defaultValue={editTarget.record.address||""}/><Field label="Tax / GST number" name="tax_number" defaultValue={editTarget.record.tax_number||""}/><Field label="Notes" name="notes" defaultValue={editTarget.record.notes||""}/></>}
       <div className="modal-actions"><button type="button" className="wf-secondary" onClick={()=>setEditTarget(null)}>Cancel</button><button className="wf-primary" disabled={busy}>{busy?"Saving…":"Save changes"}</button></div>
     </form></section></div>}
-    {removeTarget&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setRemoveTarget(null);}}><section className="wf-modal wf-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="remove-modal-title"><div className="modal-head"><div><span className="eyebrow">CONFIRM REMOVAL</span><h2 id="remove-modal-title">Remove {removeTarget.label.toLowerCase()}?</h2><p>This cannot be undone. Records linked to orders or stock history may be protected by the database.</p></div><button className="icon-button" type="button" onClick={()=>setRemoveTarget(null)} aria-label="Close dialog"><X size={18}/></button></div><div className="modal-actions"><button className="wf-secondary" onClick={()=>setRemoveTarget(null)}>Keep record</button><button className="wf-primary danger-button" disabled={busy} onClick={()=>void removeRecord()}>{busy?"Removing…":"Remove permanently"}</button></div></section></div>}
+    {removeTarget&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setRemoveTarget(null);}}><section className="wf-modal wf-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="remove-modal-title"><div className="modal-head"><div><span className="eyebrow">CONFIRM REMOVAL</span><h2 id="remove-modal-title">Remove {removeTarget.label.toLowerCase()}?</h2><p>This removes the record from active lists. Related orders, invoices and stock history are preserved.</p></div><button className="icon-button" type="button" onClick={()=>setRemoveTarget(null)} aria-label="Close dialog"><X size={18}/></button></div><div className="modal-actions"><button className="wf-secondary" onClick={()=>setRemoveTarget(null)}>Keep record</button><button className="wf-primary danger-button" disabled={busy} onClick={()=>void removeRecord()}>{busy?"Removing…":"Remove record"}</button></div></section></div>}
   </main>;
 }
 
