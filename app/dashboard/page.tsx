@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Command, LayoutDashboard, LogOut, Menu, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse, X, AlertTriangle } from "lucide-react";
+import { Activity, ArrowDownToLine, ArrowUpRight, BarChart3, Boxes, Check, ChevronDown, CircleDollarSign, ClipboardList, Command, CreditCard, LayoutDashboard, LogOut, Menu, Package, Plus, Search, Settings, ShoppingCart, Truck, Users, Warehouse, X, AlertTriangle } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 type Product = { id: string; name: string; sku: string; quantity_on_hand: number; reorder_level: number; unit_price: number; cost_price?: number; category_id?: string | null };
@@ -86,7 +86,7 @@ export default function Dashboard() {
       (manager ? Promise.resolve({data:[],error:null}) : customerRole ? supabase.from("product_catalogue").select("*").order("name").limit(500) : salesRole ? supabase.rpc("product_sales") : supabase.rpc("product_operations")),
       seeCustomers ? supabase.from("customers").select("id,name,email,phone,billing_address,shipping_address,tax_number,credit_limit,is_active").order("name").limit(500) : Promise.resolve({data:[],error:null}),
       seeSuppliers ? supabase.from("suppliers").select("id,name,email,phone,address,tax_number,notes,is_active").eq("is_active",true).order("name").limit(500) : Promise.resolve({data:[],error:null}),
-      seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
+      seeSales ? supabase.from("sales_orders").select("id,order_number,status,total,order_date,customer_id,due_date,subtotal,tax_total,discount_total,payment_status,notes").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seePurchases ? supabase.from("purchase_orders").select("id,order_number,status,total,order_date,supplier_id").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeStock ? supabase.from("stock_movements").select("id,product_id,movement_type,quantity_delta,created_at,notes").order("created_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
       seeSales ? supabase.from("invoices").select("id,invoice_number,total,status,issued_at,sales_order_id").order("issued_at",{ascending:false}).limit(100) : Promise.resolve({data:[],error:null}),
